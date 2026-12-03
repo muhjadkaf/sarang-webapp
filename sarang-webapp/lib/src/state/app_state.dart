@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import '../theme.dart';
 
 import '../api/local_api.dart';
 import '../api/models.dart';
@@ -39,6 +40,11 @@ class AppState extends ChangeNotifier {
   bool get saving => _saving;
 
   String? get error => _error;
+
+  AppTheme? _theme;
+
+  AppTheme? get theme => _theme;
+  set theme(AppTheme? value) => _theme = value;
 
   bool get autoSync => _snapshot?.settings.autoSync ?? false;
 
@@ -141,6 +147,7 @@ class AppState extends ChangeNotifier {
     required String odooUser,
     required String password,
     required bool autoSync,
+    required AppTheme? theme,
   }) async {
     _saving = true;
     notifyListeners();
@@ -151,6 +158,7 @@ class AppState extends ChangeNotifier {
         odooUser: odooUser,
         password: password,
         autoSync: autoSync,
+        theme: theme,
       );
       await _refresh(quiet: true);
       return result;

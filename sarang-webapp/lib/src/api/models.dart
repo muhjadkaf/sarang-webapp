@@ -140,6 +140,7 @@ class SettingsInfo {
     required this.autoSync,
     required this.hasPassword,
     required this.connected,
+    required this.theme,
   });
 
   final String odooUrl;
@@ -148,16 +149,19 @@ class SettingsInfo {
   final bool autoSync;
   final bool hasPassword;
   final bool connected;
+  final AppTheme? theme;
 
   factory SettingsInfo.fromJson(Map<String, dynamic> json) => SettingsInfo(
-        odooUrl: '${json['odoo_url'] ?? ''}',
-        odooDb: '${json['odoo_db'] ?? ''}',
-        odooUser: '${json['odoo_user'] ?? 'admin'}',
-        autoSync: json['auto_sync'] == true,
-        hasPassword: json['has_password'] == true,
-        connected: json['connected'] == true,
-      );
+    odooUrl: '${json['odoo_url'] ?? ''}',
+    odooDb: '${json['odoo_db'] ?? ''}',
+    odooUser: '${json['odoo_user'] ?? 'admin'}',
+    autoSync: json['auto_sync'] == true,
+    hasPassword: json['has_password'] == true,
+    connected: json['connected'] == true,
+    theme: json['theme'] != null ? AppTheme.values.firstWhere((t) => t.toString().split('.').last == json['theme'], orElse: () => null) : null,
+  );
 }
+
 
 class AppSnapshot {
   const AppSnapshot({

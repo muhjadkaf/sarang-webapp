@@ -1,0 +1,13 @@
+{
+  "entrypoint": "sarang-webapp-worker.js",
+  "compatibilityDate": "2026-12-03",
+  "modules": [
+    {
+      "name": "sarang-webapp-worker.js",
+      "type": "esm",
+      "path": "./sarang-webapp-worker.js"
+    }
+  ],
+  "assetsDirectory": "namlah-app/build/web",
+  "spa": true
+}

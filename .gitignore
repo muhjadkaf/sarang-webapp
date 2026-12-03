@@ -1,0 +1,29 @@
+# Freebuff cloud worktrees produced by sibling chats - do not commit into this repo
+SARANG-SEMUT/
+bottle-editor/
+lokal-scent-theater/
+lokalmart/
+lokalmartproxy/
+namlah-app/
+namlah-protocol/
+namlah-spec/
+nuamlah/
+sarang-vertical-addons/
+scent-theater-editor/
+
+# Freebuff project markers
+.freebuff/
+
+# Build artifacts that Freebuff uploaded when deploying (do not version)
+build/web/.last_build_id
+build/web/*.map
+
+# Node / Flutter deps if any
+node_modules/
+.flutter-plugins-dependencies
+
+# Env / secrets
+.env
+.env.local
+.env.*
+!.env.example

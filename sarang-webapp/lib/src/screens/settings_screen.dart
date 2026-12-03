@@ -4,6 +4,7 @@ import '../api/models.dart';
 import '../app.dart';
 import '../format.dart';
 import '../widgets/status_views.dart';
+import '../theme.dart';
 
 /// Akun: profil, status sinkron, pengaturan Odoo, dan keluar.
 class SettingsScreen extends StatefulWidget {
@@ -21,6 +22,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _autoSync = true;
   bool _obscure = true;
   bool _seeded = false;
+  AppTheme? _selectedTheme;
 
   @override
   void didChangeDependencies() {
@@ -33,6 +35,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _db.text = snapshot.settings.odooDb;
     _user.text = snapshot.settings.odooUser;
     _autoSync = snapshot.settings.autoSync;
+    _selectedTheme = snapshot.settings.theme;
   }
 
   @override
@@ -53,6 +56,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         odooUser: _user.text.trim(),
         password: _password.text,
         autoSync: _autoSync,
+        theme: _selectedTheme,
       );
       if (!mounted) return;
       _password.clear();
@@ -86,6 +90,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (confirmed != true || !mounted) return;
     await AppScope.of(context).logout();
+  }
+
+  IconData _getThemeIcon(AppTheme theme) {
+    switch (theme) {
+      case AppTheme.neoBrutalism:
+        return Icons.terrain;
+      case AppTheme.sticker:
+        return Icons.star;
+      case AppTheme.dopamine:
+        return Icons.psychology;
+      case AppTheme.memphis:
+        return Icons.format_color_ellipsis;
+    }
   }
 
   @override
@@ -165,8 +182,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(snapshot.settings.connected ? Icons.sync : Icons.sync_problem, color: scheme.primary),
                 title: const Text('Sinkron Odoo'),
                 subtitle: Text(
-                  '${snapshot.sync.message.isEmpty ? 'Belum pernah sinkron.' : snapshot.sync.message}\n'
-                  'Terakhir: ${formatDate(snapshot.sync.lastAt)}',
+                  '${snapshot.sync.message.isEmpty ? 'Belum pernah sinkron.' : snapshot.sync.message}\\n'\n                  'Terakhir: ${formatDate(snapshot.sync.lastAt)}',
                 ),
                 isThreeLine: true,
               ),
@@ -285,8 +301,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(Icons.info_outline),
                 title: Text('Cara kerja cermin'),
                 subtitle: Text(
-                  'Data ditulis lebih dulu ke database situs (D1) sehingga aplikasi tetap hidup saat server Odoo mati. '
-                  'Saat Odoo hidup, antrean dikirim lewat JSON-RPC dan perubahan Odoo ditarik kembali.',
+                  'Data ditulis lebih dulu ke database situs (D1) sehingga aplikasi tetap hidup saat server Odoo mati. '\n'                    'Saat Odoo hidup, antrean dikirim lewat JSON-RPC dan perubahan Odoo ditarik kembali.',
                 ),
               ),
               const Divider(height: 1),
@@ -296,6 +311,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: const Text('Origin situs ini (otomatis via Worker).'),
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Tema Antarmuka', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: AppTheme.values.map((theme) => ChoiceChip(
+                    label: Text(theme.toString().split('.').last.capitalize()),
+                    selected: _selectedTheme == theme,
+                    onSelected: (_) {
+                  setState(() => _selectedTheme = theme);
+                  AppScope.of(context).theme = theme;
+                },
+                    avatar: _getThemeIcon(theme),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  )).toList(),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 20),
