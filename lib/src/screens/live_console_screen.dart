@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../api/models.dart';
 import '../app.dart';
 
 class LiveConsoleScreen extends StatefulWidget {
@@ -25,6 +26,9 @@ class _LiveConsoleScreenState extends State<LiveConsoleScreen> {
   int _since = 0;
   Timer? _timer;
   bool _auto = true;
+  TheaterLiveSession? _session;
+  List<Product> _products = const [];
+  Product? _selectedProduct;
 
   @override
   void initState() {
@@ -57,6 +61,17 @@ class _LiveConsoleScreenState extends State<LiveConsoleScreen> {
       final queue = await client.giftQueueGet(channel: _channel);
       final coin = await client.coinDriveState(channel: _channel);
       final events = await client.liveEvents(channel: _channel, since: _since);
+      Map<String, dynamic> sessionRes = const {};
+      try {
+        sessionRes = await client.theaterSessionCurrent(channel: _channel);
+      } catch (_) {}
+      List<Product> products = _products;
+      if (products.isEmpty) {
+        try {
+          final page = await client.products(limit: 100);
+          products = page.items;
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _health = health;
@@ -66,6 +81,10 @@ class _LiveConsoleScreenState extends State<LiveConsoleScreen> {
         final ev = (events['items'] as List?) ?? const [];
         if (ev.isNotEmpty) _events = [..._events, ...ev];
         _since = (events['cursor'] as num?)?.toInt() ?? _since;
+        final rawSession = sessionRes['session'];
+        _session = rawSession is Map ? TheaterLiveSession.fromJson(Map<String, dynamic>.from(rawSession)) : _session;
+        _products = products;
+        if (_selectedProduct == null && products.isNotEmpty) _selectedProduct = products.first;
         _loading = false;
       });
     } catch (e) {
@@ -112,6 +131,74 @@ class _LiveConsoleScreenState extends State<LiveConsoleScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal simulasi: $e')));
+    }
+  }
+
+  Future<void> _createSession() async {
+    try {
+      final result = await AppScope.of(context).client.theaterSessionCreate(channel: _channel, state: 'draft');
+      if (!mounted) return;
+      final raw = result['session'];
+      setState(() {
+        _session = raw is Map ? TheaterLiveSession.fromJson(Map<String, dynamic>.from(raw)) : _session;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sesi live dibuat.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal buat sesi: $e')));
+    }
+  }
+
+  Future<void> _endSession() async {
+    final session = _session;
+    if (session == null) return;
+    try {
+      final result = await AppScope.of(context).client.theaterSessionEnd(session.id);
+      if (!mounted) return;
+      final raw = result['session'];
+      setState(() {
+        _session = raw is Map ? TheaterLiveSession.fromJson(Map<String, dynamic>.from(raw)) : _session;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sesi live diakhiri.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal akhiri sesi: $e')));
+    }
+  }
+
+  Future<void> _pushProduct() async {
+    final session = _session;
+    final product = _selectedProduct;
+    if (session == null || product == null) return;
+    try {
+      await AppScope.of(context).client.theaterSessionPushProduct(
+        session.id,
+        product: {
+          'id': product.id,
+          'name': product.name,
+          'price': product.price,
+          'description': product.description,
+          'category': product.category,
+        },
+      );
+      await AppScope.of(context).client.theaterControlPush(
+        channel: _channel,
+        command: 'product',
+        payload: {
+          'name': product.name,
+          'price': product.price,
+          'detail': product.description,
+          'family': product.category,
+          'cta': 'QUOTE',
+          'sessionId': session.id,
+        },
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('"${product.name}" dikirim ke teater live.')));
+      await _refresh(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal kirim produk: $e')));
     }
   }
 
@@ -168,6 +255,45 @@ class _LiveConsoleScreenState extends State<LiveConsoleScreen> {
                     _card('Coin drive', [
                       Text('Koin: ${_coinDrive['coins'] ?? 0}'),
                       Text('Viewer baru: ${_coinDrive['newViewers'] ?? 0}'),
+                    ]),
+                    const SizedBox(height: 12),
+                    _card('Sesi live terpersist', [
+                      Text('ID: ${_session?.id ?? '-'}'),
+                      Text('State: ${_session?.state ?? '-'} · Host: ${_session?.hostStatus ?? '-'}'),
+                      Text('Produk aktif: ${_session?.currentProduct?['name'] ?? '-'}'),
+                      Text('Gift: ${_session?.giftCount ?? 0} · Diamond: ${_session?.diamondCount ?? 0}'),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _session == null ? _createSession : null,
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Buat sesi'),
+                          ),
+                          FilledButton.tonal(
+                            onPressed: _session != null && _session!.isActive ? _endSession : null,
+                            child: const Text('Akhiri sesi'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (_products.isNotEmpty)
+                        DropdownButton<Product>(
+                          isExpanded: true,
+                          value: _selectedProduct,
+                          items: [
+                            for (final p in _products)
+                              DropdownMenuItem(value: p, child: Text(p.name)),
+                          ],
+                          onChanged: (value) => setState(() => _selectedProduct = value),
+                        ),
+                      FilledButton.icon(
+                        onPressed: _session != null && _selectedProduct != null ? _pushProduct : null,
+                        icon: const Icon(Icons.theater_comedy_outlined),
+                        label: const Text('Kirim produk ke teater'),
+                      ),
                     ]),
                     const SizedBox(height: 12),
                     _card('Enqueue hadiah', [

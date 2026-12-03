@@ -170,6 +170,24 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   Future<void> _sendToTheater(Product product) async {
     try {
+      String? sessionId;
+      try {
+        final current = await AppScope.of(context).client.theaterSessionCurrent(channel: 'live');
+        final raw = current['session'];
+        if (raw is Map) sessionId = '${raw['id']}';
+      } catch (_) {}
+      if (sessionId != null && sessionId.isNotEmpty) {
+        await AppScope.of(context).client.theaterSessionPushProduct(
+          sessionId,
+          product: {
+            'id': product.id,
+            'name': product.name,
+            'price': product.price,
+            'description': product.description,
+            'category': product.category,
+          },
+        );
+      }
       await AppScope.of(context).client.theaterControlPush(
         command: 'product',
         payload: {
@@ -178,6 +196,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
           'detail': product.description,
           'family': product.category,
           'cta': 'QUOTE',
+          if (sessionId != null) 'sessionId': sessionId,
         },
       );
       if (!mounted) return;

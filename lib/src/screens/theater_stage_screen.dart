@@ -5,6 +5,9 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api/models.dart';
+import '../app.dart';
+
 class TheaterStageScreen extends StatefulWidget {
   const TheaterStageScreen({super.key, this.initialMode = 'theater'});
 
@@ -20,6 +23,7 @@ class _TheaterStageScreenState extends State<TheaterStageScreen> {
 
   late final String _viewType = 'theater-stage-${_counter++}';
   late String _mode = widget.initialMode;
+  TheaterLiveSession? _session;
 
   @override
   void initState() {
@@ -32,6 +36,18 @@ class _TheaterStageScreenState extends State<TheaterStageScreen> {
       ..allow = 'fullscreen; clipboard-read; clipboard-write';
     _frames[_viewType] = iframe;
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (int viewId) => iframe);
+    _loadSession();
+  }
+
+  Future<void> _loadSession() async {
+    try {
+      final result = await AppScope.of(context).client.theaterSessionCurrent(channel: 'live');
+      final raw = result['session'];
+      if (!mounted) return;
+      setState(() {
+        _session = raw is Map ? TheaterLiveSession.fromJson(Map<String, dynamic>.from(raw)) : null;
+      });
+    } catch (_) {}
   }
 
   @override
@@ -86,6 +102,13 @@ class _TheaterStageScreenState extends State<TheaterStageScreen> {
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: Text(
+              'Sesi: ${_session?.id ?? '-'} · ${_session?.state ?? '-'} · Produk: ${_session?.currentProduct?['name'] ?? '-'}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: SegmentedButton<String>(

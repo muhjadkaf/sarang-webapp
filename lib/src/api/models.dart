@@ -548,3 +548,75 @@ class Theater {
 
 Map<String, dynamic> _map(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+
+/// Sesi live teater yang dipersist di Worker/D1 (dan best-effort Odoo).
+class TheaterLiveSession {
+  const TheaterLiveSession({
+    required this.id,
+    required this.channel,
+    this.name,
+    this.brand,
+    this.state = 'draft',
+    this.hostStatus = 'offline',
+    this.currentProduct,
+    this.tiktokUsername,
+    this.giftCount = 0,
+    this.diamondCount = 0,
+    this.odooId,
+    this.startedAt,
+    this.endedAt,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String channel;
+  final String? name;
+  final String? brand;
+  final String state;
+  final String hostStatus;
+  final Map<String, dynamic>? currentProduct;
+  final String? tiktokUsername;
+  final int giftCount;
+  final int diamondCount;
+  final int? odooId;
+  final DateTime? startedAt;
+  final DateTime? endedAt;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  bool get isActive => state == 'draft' || state == 'live';
+
+  factory TheaterLiveSession.fromJson(Map<String, dynamic> json) {
+    DateTime? parse(Object? value) {
+      if (value == null) return null;
+      if (value is num) return DateTime.fromMillisecondsSinceEpoch(value.toInt(), isUtc: true).toLocal();
+      final text = value.toString();
+      if (text.isEmpty) return null;
+      return DateTime.tryParse(text)?.toLocal();
+    }
+
+    final product = json['currentProduct'] ?? json['current_product'];
+    return TheaterLiveSession(
+      id: '${json['id'] ?? ''}',
+      channel: '${json['channel'] ?? 'live'}',
+      name: json['name']?.toString(),
+      brand: json['brand']?.toString(),
+      state: '${json['state'] ?? 'draft'}',
+      hostStatus: '${json['hostStatus'] ?? json['host_status'] ?? 'offline'}',
+      currentProduct: product is Map ? Map<String, dynamic>.from(product) : null,
+      tiktokUsername: (json['tiktokUsername'] ?? json['tiktok_username'])?.toString(),
+      giftCount: (json['giftCount'] ?? json['gift_count'] ?? 0) is num
+          ? ((json['giftCount'] ?? json['gift_count'] ?? 0) as num).toInt()
+          : int.tryParse('${json['giftCount'] ?? json['gift_count'] ?? 0}') ?? 0,
+      diamondCount: (json['diamondCount'] ?? json['diamond_count'] ?? 0) is num
+          ? ((json['diamondCount'] ?? json['diamond_count'] ?? 0) as num).toInt()
+          : int.tryParse('${json['diamondCount'] ?? json['diamond_count'] ?? 0}') ?? 0,
+      odooId: (json['odooId'] ?? json['odoo_id']) is num ? ((json['odooId'] ?? json['odoo_id']) as num).toInt() : int.tryParse('${json['odooId'] ?? json['odoo_id'] ?? ''}'),
+      startedAt: parse(json['startedAt'] ?? json['started_at']),
+      endedAt: parse(json['endedAt'] ?? json['ended_at']),
+      createdAt: parse(json['createdAt'] ?? json['created_at']),
+      updatedAt: parse(json['updatedAt'] ?? json['updated_at']),
+    );
+  }
+}

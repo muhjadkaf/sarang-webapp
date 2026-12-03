@@ -247,6 +247,55 @@ class SarangClient {
 
   Future<Map<String, dynamic>> theaterHealth() async => await _get('/api/health');
 
+  // --------------------------------------------------------------------- //
+  // Persisted theater live sessions
+
+  Future<Map<String, dynamic>> theaterSessionCreate({
+    String channel = 'live',
+    String? name,
+    String? brand,
+    String state = 'draft',
+    String? tiktokUsername,
+  }) async =>
+      await _post('/api/theater/sessions', {
+        'channel': channel,
+        if (name != null) 'name': name,
+        if (brand != null) 'brand': brand,
+        'state': state,
+        if (tiktokUsername != null) 'tiktokUsername': tiktokUsername,
+      });
+
+  Future<Map<String, dynamic>> theaterSessionCurrent({String channel = 'live'}) async =>
+      await _get('/api/theater/sessions/current', {'channel': channel});
+
+  Future<Map<String, dynamic>> theaterSessionGet(String id) async =>
+      await _get('/api/theater/sessions/$id');
+
+  Future<Map<String, dynamic>> theaterSessionUpdate(
+    String id, {
+    String? state,
+    String? hostStatus,
+    Map<String, dynamic>? currentProduct,
+    int? giftCount,
+    int? diamondCount,
+  }) async =>
+      await _patch('/api/theater/sessions/$id', {
+        if (state != null) 'state': state,
+        if (hostStatus != null) 'hostStatus': hostStatus,
+        if (currentProduct != null) 'currentProduct': currentProduct,
+        if (giftCount != null) 'giftCount': giftCount,
+        if (diamondCount != null) 'diamondCount': diamondCount,
+      });
+
+  Future<Map<String, dynamic>> theaterSessionEnd(String id) async =>
+      await _post('/api/theater/sessions/$id/end', const {});
+
+  Future<Map<String, dynamic>> theaterSessionPushProduct(
+    String id, {
+    required Map<String, dynamic> product,
+  }) async =>
+      await _post('/api/theater/sessions/$id/products', {'product': product});
+
   /// Cabut token di server (best-effort).
   Future<void> revoke() async {
     final token = _token;
@@ -263,6 +312,19 @@ class SarangClient {
   void close() => _http.close();
 
   // --------------------------------------------------------------------- //
+
+  Future<Map<String, dynamic>> _patch(String path, Map<String, dynamic> body) async {
+    Future<Map<String, dynamic>> send(String? token) async {
+      final request = http.Request('PATCH', _uri(path, null))
+        ..headers.addAll({..._headers(token), 'content-type': 'application/json'})
+        ..body = jsonEncode(body);
+      final streamed = await _http.send(request);
+      final response = await http.Response.fromStream(streamed);
+      return _decode(response);
+    }
+
+    return hasToken ? _withAuth(send) : send(_token);
+  }
 
   Future<Map<String, dynamic>> _get(String path, [Map<String, String>? query]) =>
       _withAuth((token) async {

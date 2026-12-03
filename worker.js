@@ -192,6 +192,35 @@ const SCHEMA = [
      created_at INTEGER NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS outbox_status_idx ON outbox (status, id)`,
+  `CREATE TABLE IF NOT EXISTS theater_sessions (
+     id TEXT PRIMARY KEY,
+     channel TEXT NOT NULL,
+     name TEXT,
+     brand TEXT,
+     state TEXT NOT NULL DEFAULT 'draft',
+     host_status TEXT NOT NULL DEFAULT 'offline',
+     current_product_id INTEGER,
+     current_product_name TEXT,
+     current_product_detail TEXT,
+     tiktok_username TEXT,
+     gift_count INTEGER NOT NULL DEFAULT 0,
+     diamond_count INTEGER NOT NULL DEFAULT 0,
+     odoo_id INTEGER,
+     started_at INTEGER,
+     ended_at INTEGER,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_sessions_channel_idx ON theater_sessions (channel, state, updated_at)`,
+  `CREATE TABLE IF NOT EXISTS theater_product_pushes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     session_id TEXT NOT NULL,
+     product_id INTEGER,
+     product_name TEXT NOT NULL,
+     payload TEXT,
+     pushed_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_product_pushes_session_idx ON theater_product_pushes (session_id, pushed_at)`,
 ];
 
 let schemaPromise = null;
@@ -936,7 +965,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    const theaterRes = await handleTheater(request, url);
+    const theaterRes = await handleTheater(request, url, env);
     if (theaterRes) return theaterRes;
 
     if (url.pathname === '/healthz') {
@@ -1038,7 +1067,178 @@ async function readBody(req) {
 }
 
 // ---------- Theater endpoint handler (returns Response or null) ----------
-async function handleTheater(req, url) {
+
+// ---------------------------------------------------------------------------
+// Persisted theater live sessions (D1 + best-effort Odoo)
+// ---------------------------------------------------------------------------
+
+function theaterSessionRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    channel: row.channel,
+    name: row.name,
+    brand: row.brand,
+    state: row.state,
+    hostStatus: row.host_status,
+    currentProduct: row.current_product_id
+      ? { id: row.current_product_id, name: row.current_product_name, detail: row.current_product_detail }
+      : null,
+    tiktokUsername: row.tiktok_username,
+    giftCount: Number(row.gift_count || 0),
+    diamondCount: Number(row.diamond_count || 0),
+    odooId: row.odoo_id || null,
+    startedAt: row.started_at || null,
+    endedAt: row.ended_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function loadOdooSettings(env) {
+  await ensureSchema(env);
+  const keys = ['odoo.url', 'odoo.db', 'odoo.user', 'odoo.password', 'odoo.session'];
+  const out = {};
+  for (const key of keys) {
+    const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+    out[key] = row?.value || '';
+  }
+  if (!out['odoo.url']) out['odoo.url'] = env.SARANG_ODOO_URL || '';
+  if (!out['odoo.user']) out['odoo.user'] = 'admin';
+  if (!out['odoo.password']) out['odoo.password'] = 'admin';
+  return out;
+}
+
+async function syncTheaterSessionToOdoo(env, session) {
+  try {
+    const settings = await loadOdooSettings(env);
+    if (!settings['odoo.url'] || !settings['odoo.db']) return null;
+    const state = session.state === 'live' ? 'live' : session.state === 'ended' ? 'ended' : 'draft';
+    const payload = {
+      name: session.name || session.channel || 'Live session',
+      brand: session.brand || 'lokal',
+      channel: session.channel,
+      state,
+      tiktok_username: session.tiktokUsername || '',
+      live_since: session.startedAt ? new Date(session.startedAt).toISOString().slice(0, 19).replace('T', ' ') : false,
+      scene_name: session.currentProduct?.name || '',
+      version: 1,
+    };
+    if (session.odooId) {
+      await odooCall(env, settings, 'sarang.theater', 'write', [[session.odooId], payload]);
+      return session.odooId;
+    }
+    const id = await odooCall(env, settings, 'sarang.theater', 'create', [payload]);
+    return Number(id) || session.odooId;
+  } catch {
+    return null;
+  }
+}
+
+async function createTheaterSession(env, input) {
+  await ensureSchema(env);
+  const id = `ts_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const now = Date.now();
+  const channel = input.channel || 'live';
+  const session = {
+    id,
+    channel,
+    name: input.name || `Live ${new Date(now).toISOString()}`,
+    brand: input.brand || 'lokal',
+    state: input.state || 'draft',
+    hostStatus: input.hostStatus || 'offline',
+    currentProduct: null,
+    tiktokUsername: input.tiktokUsername || '',
+    giftCount: 0,
+    diamondCount: 0,
+    odooId: null,
+    startedAt: input.state === 'live' ? now : null,
+    endedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await env.DB.prepare(
+    `INSERT INTO theater_sessions (id,channel,name,brand,state,host_status,tiktok_username,gift_count,diamond_count,started_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+  )
+    .bind(session.id, session.channel, session.name, session.brand, session.state, session.hostStatus, session.tiktokUsername, 0, 0, session.startedAt, session.createdAt, session.updatedAt)
+    .run();
+  const odooId = await syncTheaterSessionToOdoo(env, session);
+  if (odooId) {
+    session.odooId = odooId;
+    await env.DB.prepare('UPDATE theater_sessions SET odoo_id = ? WHERE id = ?').bind(odooId, id).run();
+  }
+  return session;
+}
+
+async function getTheaterSession(env, id) {
+  await ensureSchema(env);
+  const row = await env.DB.prepare('SELECT * FROM theater_sessions WHERE id = ?').bind(id).first();
+  return theaterSessionRow(row);
+}
+
+async function getCurrentTheaterSession(env, channel = 'live') {
+  await ensureSchema(env);
+  let row = await env.DB.prepare(`SELECT * FROM theater_sessions WHERE channel = ? AND state IN ('draft','live') ORDER BY updated_at DESC LIMIT 1`).bind(channel).first();
+  if (!row) row = await env.DB.prepare(`SELECT * FROM theater_sessions WHERE channel = ? ORDER BY updated_at DESC LIMIT 1`).bind(channel).first();
+  return theaterSessionRow(row);
+}
+
+async function updateTheaterSession(env, id, patch) {
+  await ensureSchema(env);
+  const existing = await getTheaterSession(env, id);
+  if (!existing) return null;
+  const now = Date.now();
+  const next = { ...existing, ...patch, updatedAt: now };
+  if (patch.currentProduct !== undefined) next.currentProduct = patch.currentProduct;
+  if (patch.state === 'live' && !existing.startedAt && !next.startedAt) next.startedAt = now;
+  if (patch.state === 'ended') next.endedAt = now;
+  await env.DB.prepare(
+    `UPDATE theater_sessions SET channel=?,name=?,brand=?,state=?,host_status=?,current_product_id=?,current_product_name=?,current_product_detail=?,tiktok_username=?,gift_count=?,diamond_count=?,started_at=?,ended_at=?,updated_at=? WHERE id=?`,
+  )
+    .bind(
+      next.channel, next.name, next.brand, next.state, next.hostStatus,
+      next.currentProduct?.id ?? null, next.currentProduct?.name ?? null, next.currentProduct?.detail ?? null,
+      next.tiktokUsername, next.giftCount, next.diamondCount, next.startedAt, next.endedAt, next.updatedAt, id,
+    )
+    .run();
+  const odooId = await syncTheaterSessionToOdoo(env, next);
+  if (odooId && !next.odooId) {
+    next.odooId = odooId;
+    await env.DB.prepare('UPDATE theater_sessions SET odoo_id = ? WHERE id = ?').bind(odooId, id).run();
+  }
+  return next;
+}
+
+async function endTheaterSession(env, id) {
+  return updateTheaterSession(env, id, { state: 'ended', hostStatus: 'offline' });
+}
+
+async function pushTheaterProduct(env, sessionId, product) {
+  await ensureSchema(env);
+  const session = await getTheaterSession(env, sessionId);
+  if (!session) return null;
+  const now = Date.now();
+  await env.DB.prepare(`INSERT INTO theater_product_pushes (session_id,product_id,product_name,payload,pushed_at) VALUES (?,?,?,?,?)`)
+    .bind(sessionId, product.id ?? null, product.name, JSON.stringify(product), now)
+    .run();
+  const updated = await updateTheaterSession(env, sessionId, {
+    currentProduct: { id: product.id ?? null, name: product.name, detail: product.detail || product.description || '' },
+    state: session.state === 'draft' ? 'live' : session.state,
+  });
+  return { session: updated, product };
+}
+
+async function updateSessionAggregates(env, channel, giftCount, diamondCount) {
+  try {
+    const session = await getCurrentTheaterSession(env, channel);
+    if (!session) return;
+    await updateTheaterSession(env, session.id, { giftCount, diamondCount });
+  } catch {
+    /* best-effort */
+  }
+}
+
+async function handleTheater(req, url, env) {
   const path = url.pathname;
   const method = req.method;
 
@@ -1092,6 +1292,7 @@ async function handleTheater(req, url) {
     const cd = getCoinDrive(name);
     cd.coins += (item.diamonds || 1);
     cd.updatedAt = Date.now();
+    await updateSessionAggregates(env, name, q.length, cd.coins);
     return json(200, { ok: true, item });
   }
   // gift-queue/serve POST
@@ -1105,6 +1306,8 @@ async function handleTheater(req, url) {
     q.splice(idx, 1);
     const ch = getChannel(name);
     ch.commands.push({ id: ++ch.cursor, command: 'serveGift', payload: { id: served.id, tier: served.tier, username: served.username }, source: 'sarang', ts: Date.now() });
+    const cd2 = getCoinDrive(name);
+    await updateSessionAggregates(env, name, q.length, cd2.coins);
     return json(200, { ok: true, served });
   }
   // coin-drive state GET
@@ -1169,6 +1372,8 @@ async function handleTheater(req, url) {
       feed.items.push(event);
       generated.push(event);
     }
+    const cdSim = getCoinDrive(name);
+    await updateSessionAggregates(env, name, getQueue(name).length, cdSim.coins);
     return json(200, { ok: true, channel: name, count: generated.length, items: generated });
   }
   // live status (console) — connector not available in Worker
@@ -1179,5 +1384,79 @@ async function handleTheater(req, url) {
   if (path === '/api/capabilities' && method === 'GET') {
     return json(200, { ok: true, theater: true });
   }
+
+  // -----------------------------------------------------------------------
+  // Persisted theater live sessions
+  // -----------------------------------------------------------------------
+  if (!env?.DB) {
+    if (path.startsWith('/api/theater/sessions')) {
+      return json(503, { error: 'Binding D1 `DB` belum terpasang.' });
+    }
+  }
+
+  if (path === '/api/theater/sessions' && method === 'POST') {
+    const body = await readBody(req);
+    const session = await createTheaterSession(env, body || {});
+    const ch = getChannel(session.channel);
+    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
+    return json(201, { ok: true, session });
+  }
+
+  if (path === '/api/theater/sessions/current' && method === 'GET') {
+    const channel = url.searchParams.get('channel') || 'live';
+    const session = await getCurrentTheaterSession(env, channel);
+    return json(200, { ok: true, session });
+  }
+
+  const sessionMatch = path.match(/^\/api\/theater\/sessions\/([^/]+)$/);
+  if (sessionMatch && method === 'GET') {
+    const session = await getTheaterSession(env, decodeURIComponent(sessionMatch[1]));
+    if (!session) return json(404, { error: 'Sesi tidak ditemukan' });
+    return json(200, { ok: true, session });
+  }
+  if (sessionMatch && (method === 'PATCH' || method === 'PUT')) {
+    const id = decodeURIComponent(sessionMatch[1]);
+    const body = await readBody(req);
+    const session = await updateTheaterSession(env, id, body || {});
+    if (!session) return json(404, { error: 'Sesi tidak ditemukan' });
+    const ch = getChannel(session.channel);
+    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
+    return json(200, { ok: true, session });
+  }
+
+  const endMatch = path.match(/^\/api\/theater\/sessions\/([^/]+)\/end$/);
+  if (endMatch && method === 'POST') {
+    const id = decodeURIComponent(endMatch[1]);
+    const session = await endTheaterSession(env, id);
+    if (!session) return json(404, { error: 'Sesi tidak ditemukan' });
+    const ch = getChannel(session.channel);
+    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: 'offline' });
+    ch.commands.push({ id: ++ch.cursor, command: 'reset', payload: { reason: 'session-ended' }, source: 'sarang', ts: Date.now() });
+    return json(200, { ok: true, session });
+  }
+
+  const productMatch = path.match(/^\/api\/theater\/sessions\/([^/]+)\/products$/);
+  if (productMatch && method === 'POST') {
+    const id = decodeURIComponent(productMatch[1]);
+    const body = await readBody(req);
+    const product = body?.product || body || {};
+    const result = await pushTheaterProduct(env, id, {
+      id: product.id ?? product.product_id,
+      name: product.name || product.product_name || 'Produk',
+      price: product.price,
+      detail: product.detail || product.description,
+      description: product.description,
+      category: product.category || product.family,
+    });
+    if (!result) return json(404, { error: 'Sesi tidak ditemukan' });
+    const session = result.session;
+    const ch = getChannel(session.channel);
+    ch.commands.push({ id: ++ch.cursor, command: 'product', payload: { name: result.product.name, price: result.product.price, detail: result.product.detail || result.product.description, family: result.product.category, cta: 'QUOTE', sessionId: session.id }, source: 'sarang', ts: Date.now() });
+    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
+    return json(200, { ok: true, session, product: result.product });
+  }
+
   return null;
 }
+
+export { createTheaterSession, getTheaterSession, getCurrentTheaterSession, updateTheaterSession, endTheaterSession, pushTheaterProduct };
