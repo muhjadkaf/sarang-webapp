@@ -44,7 +44,11 @@ class AppState extends ChangeNotifier {
   AppTheme? _theme;
 
   AppTheme? get theme => _theme;
-  set theme(AppTheme? value) => _theme = value;
+  set theme(AppTheme? value) {
+    if (_theme == value) return;
+    _theme = value;
+    notifyListeners();
+  }
 
   bool get autoSync => _snapshot?.settings.autoSync ?? false;
 
@@ -83,6 +87,7 @@ class AppState extends ChangeNotifier {
       final next = await _api.snapshot();
       _snapshot = next;
       _user = next.user;
+      _theme = next.settings.theme;
       _error = null;
       notifyListeners();
     } on ApiProblem catch (problem) {
