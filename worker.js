@@ -60,6 +60,335 @@ const MENUS = [
 
 const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk']);
 
+/** Data awal realistis untuk seluruh menu. Dipakai saat cermin D1 masih kosong. */
+function seedEntry(name, description, status, amount, place, extra = {}) {
+  return { name, description, status, amount, place, updated: '2026-12-01T09:00:00+07:00', ...extra };
+}
+
+const SEED_RECORDS = {
+  produk: [
+    seedEntry('Marbella EDP 50 ml', 'Eau de parfum floral woody, batch MB-2411, stok 24 botol.', 'selesai', 185000, 'Gudang Sarang, Jember', { sku: 'MB-50', category: 'Parfum', stock: 24 }),
+    seedEntry('Alkhat Baccarat 30 ml', 'Aroma manis amber, best seller kanal live, stok 18 botol.', 'selesai', 145000, 'Gudang Sarang, Jember', { sku: 'AK-30', category: 'Parfum', stock: 18 }),
+    seedEntry('Scentmod Oud Expo 60 ml', 'Oud eksklusif untuk segmen premium, stok 9 botol.', 'selesai', 320000, 'Gudang Sarang, Jember', { sku: 'SM-60', category: 'Parfum', stock: 9 }),
+    seedEntry('Marbella Body Mist 100 ml', 'Body mist segar untuk harian, stok 36 botol.', 'selesai', 65000, 'Gudang Sarang, Jember', { sku: 'MB-BM100', category: 'Body Care', stock: 36 }),
+    seedEntry('Alkhat White Musk 50 ml', 'Musk lembut tahan lama, stok 21 botol.', 'selesai', 175000, 'Gudang Sarang, Jember', { sku: 'AK-WM50', category: 'Parfum', stock: 21 }),
+    seedEntry('Scentmod Fresh Citrus 30 ml', 'Citrus ringan untuk siang hari, stok 27 botol.', 'selesai', 95000, 'Gudang Sarang, Jember', { sku: 'SM-FC30', category: 'Parfum', stock: 27 }),
+    seedEntry('Parfum Roll On Melati 10 ml', 'Roll on praktis, cocok untuk reseller, stok 48 pcs.', 'selesai', 25000, 'Gudang Sarang, Jember', { sku: 'MB-RO10', category: 'Parfum', stock: 48 }),
+    seedEntry('Gift Box Parfum Duo', 'Paket hadiah dua botol 30 ml dengan kartu ucapan.', 'selesai', 225000, 'Gudang Sarang, Jember', { sku: 'GB-DUO', category: 'Paket', stock: 12 }),
+  ],
+  katalog: [
+    seedEntry('Katalog Parfum Signature', '12 SKU parfum lokal unggulan, harga mulai Rp65.000.', 'selesai', 780000, 'Gudang Sarang, Jember', { category: 'Parfum' }),
+    seedEntry('Katalog Bahan & Botol', 'Botol kaca, tutup, stiker, dan kemasan untuk produksi koloni.', 'selesai', 1250000, 'Gudang Sarang, Jember', { category: 'Bahan' }),
+    seedEntry('Katalog Jastip Jepang', 'Parfum niche Jepang pilihan, pemesanan per batch.', 'proses', 2400000, 'Osaka → Jember', { category: 'Jastip' }),
+  ],
+  jastip: [
+    seedEntry('Jastip Tokyo Desember 2026', 'Pemesanan parfum niche Jepang, tutup 18 Desember 2026.', 'proses', 250000, 'Osaka → Jember', { category: 'Jastip' }),
+    seedEntry('Jastip Singapore Akhir Tahun', 'Batch terbatas aroma oud dan amber, estimasi tiba 28 Desember.', 'baru', 180000, 'Singapore → Jember', { category: 'Jastip' }),
+    seedEntry('Jastip Bangkok Januari 2027', 'Pre-order body mist dan gift set, DP Rp50.000 per paket.', 'baru', 95000, 'Bangkok → Jember', { category: 'Jastip' }),
+  ],
+  komunitas: [
+    seedEntry('Forum Pecinta Parfum Jember', '1.240 anggota, diskusi aroma dan review produk setiap Jumat.', 'selesai', 0, 'Jember'),
+    seedEntry('Kabar Panen Kopi Argopuro', 'Informasi panen dan harga kopi untuk anggota koloni.', 'selesai', 0, 'Argopuro, Jember'),
+    seedEntry('Grup Reseller Sarang', 'Koordinasi stok, harga reseller, dan jadwal live.', 'proses', 0, 'WhatsApp Group'),
+  ],
+  aktivitas: [
+    seedEntry('Susun script live parfum 12.12', 'Script pembuka, demo botol, dan penawaran bundling.', 'proses', 0, 'Studio Sarang'),
+    seedEntry('Restock botol 30 ml', 'Pesan 500 botol kaca dari supplier Surabaya.', 'draf', 4500000, 'Gudang Sarang'),
+    seedEntry('Foto produk Marbella EDP', 'Foto katalog dan konten feed untuk 8 SKU.', 'selesai', 0, 'Studio Sarang'),
+    seedEntry('Rekonsiliasi kasir November', 'Cocokkan struk kasir dengan mutasi e-wallet.', 'selesai', 0, 'Kios Tegal Besar'),
+    seedEntry('Cek kualitas batch MB-2411', 'Uji aroma, kebocoran, dan masa simpan.', 'proses', 0, 'Lab Sarang'),
+  ],
+  peta: [
+    seedEntry('Gudang Sarang', 'Stok parfum, botol, dan kemasan.', 'selesai', 0, 'Jl. Kalimantan 12, Jember', { lat: -8.1721, lng: 113.7 }),
+    seedEntry('Kios Sarang Tegal Besar', 'Toko utama dan titik ambil pesanan.', 'selesai', 0, 'Tegal Besar, Jember', { lat: -8.1845, lng: 113.721 }),
+    seedEntry('Rumah Produksi Botol', 'Pencampuran dan pengemasan batch kecil.', 'selesai', 0, 'Kaliwates, Jember', { lat: -8.165, lng: 113.69 }),
+    seedEntry('Titik Ojek Koloni', 'Pangkalan ojek untuk antar paket dalam kota.', 'proses', 0, 'Jl. Gajah Mada, Jember', { lat: -8.17, lng: 113.71 }),
+  ],
+  validasi: [
+    seedEntry('Marbella EDP batch MB-2411', 'Menunggu uji aroma dan kebocoran kemasan.', 'proses', 0, 'Lab Sarang'),
+    seedEntry('Alkhat Baccarat restock', 'Verifikasi sertifikat bahan dan tanggal produksi.', 'baru', 0, 'Gudang Sarang'),
+    seedEntry('Scentmod Oud Expo', 'Lulus validasi, siap masuk katalog premium.', 'selesai', 0, 'Lab Sarang'),
+  ],
+  misi: [
+    seedEntry('Target live 12.12', '30 pesanan dari teater live selama periode campaign.', 'proses', 4500000, 'TikTok LIVE'),
+    seedEntry('Jastip Tokyo', 'Kumpulkan 20 pemesan sebelum 18 Desember.', 'proses', 250000, 'Osaka → Jember'),
+    seedEntry('Audit stok gudang', 'Hitung fisik 8 SKU parfum dan 3 jenis botol.', 'selesai', 0, 'Gudang Sarang'),
+  ],
+  kurasi: [
+    seedEntry('Pindahkan 8 SKU ke Katalog Signature', 'Kurasi produk terlaris ke katalog utama.', 'selesai', 0, 'Katalog Koloni'),
+    seedEntry('Kurasi katalog jastip', 'Pilih 12 SKU Jepang yang paling diminati.', 'proses', 0, 'Katalog Jastip'),
+    seedEntry('Arsipkan 3 SKU lama', 'SKU kemasan lama dipindahkan ke arsip.', 'baru', 0, 'Gudang Sarang'),
+  ],
+  kasir: [
+    seedEntry('Struk #SR-1201', 'Marbella EDP x2, Body Mist x1. Pembayaran QRIS.', 'selesai', 435000, 'Kios Tegal Besar', { items: [{ product: 'Marbella EDP 50 ml', quantity: 2, price: 185000 }, { product: 'Marbella Body Mist 100 ml', quantity: 1, price: 65000 }] }),
+    seedEntry('Struk #SR-1202', 'Alkhat Baccarat x1, Roll On x3. Pembayaran tunai.', 'selesai', 220000, 'Kios Tegal Besar', { items: [{ product: 'Alkhat Baccarat 30 ml', quantity: 1, price: 145000 }, { product: 'Parfum Roll On Melati 10 ml', quantity: 3, price: 25000 }] }),
+    seedEntry('Struk #SR-1203', 'Gift Box Duo x2 untuk hadiah kantor.', 'selesai', 450000, 'Kios Tegal Besar', { items: [{ product: 'Gift Box Parfum Duo', quantity: 2, price: 225000 }] }),
+    seedEntry('Struk #SR-1204', 'Scentmod Oud Expo x1, pesanan reseller Malang.', 'proses', 320000, 'Kios Tegal Besar', { items: [{ product: 'Scentmod Oud Expo 60 ml', quantity: 1, price: 320000 }] }),
+  ],
+  paket: [
+    seedEntry('Antaran #PK-881', '3 paket parfum ke Malang, kurir koloni.', 'proses', 38000, 'Jember → Malang'),
+    seedEntry('Antaran #PK-882', '5 paket ke Surabaya, sudah diterima.', 'selesai', 62000, 'Jember → Surabaya'),
+    seedEntry('Antaran #PK-883', '2 paket jastip ke Bondowoso.', 'baru', 24000, 'Jember → Bondowoso'),
+  ],
+  survey: [
+    seedEntry('Survey aroma Marbella EDP', '87 responden, skor kepuasan 4,6 dari 5.', 'selesai', 0, 'Jember'),
+    seedEntry('Survey harga Alkhat Baccarat', 'Bandingkan harga dengan lima toko sejenis.', 'proses', 0, 'Jember'),
+    seedEntry('Survey kemasan gift box', 'Kuesioner ke 40 pelanggan repeat order.', 'baru', 0, 'Jember'),
+  ],
+  toko: [
+    seedEntry('Sarang Parfum Jember', 'Toko utama, rating 4,9 dari 312 ulasan.', 'selesai', 0, 'Jl. Kalimantan 12, Jember'),
+    seedEntry('Sarang Parfum Tegal Besar', 'Cabang kedua, fokus reseller dan grosir.', 'selesai', 0, 'Tegal Besar, Jember'),
+    seedEntry('Sarang Parfum Online', 'Etalase TikTok Shop dan marketplace.', 'proses', 0, 'Online'),
+  ],
+  transportasi: [
+    seedEntry('Angkot Jalur 1 Jember Kota', 'Terminal Tawangalun → Kaliwates, sekitar 15 menit.', 'selesai', 5000, 'Jember'),
+    seedEntry('DAMRI Jember–Surabaya', 'Keberangkatan 06.00 dan 14.00 dari Terminal Tawangalun.', 'selesai', 45000, 'Jember → Surabaya'),
+    seedEntry('Travel Jember–Malang', 'Shuttle AC, estimasi 4 jam perjalanan.', 'selesai', 85000, 'Jember → Malang'),
+  ],
+  ojek: [
+    seedEntry('Ojek Koloni — Pak Slamet', 'Siap antar 07.00–21.00, area Jember kota.', 'selesai', 12000, 'Jember'),
+    seedEntry('Ojek Koloni — Bu Rina', 'Antar cepat area Tegal Besar dan Kaliwates.', 'selesai', 10000, 'Jember'),
+    seedEntry('Ojek Kargo — Pickup L300', 'Angkut paket besar, maksimal 800 kg.', 'proses', 65000, 'Jember'),
+  ],
+  peta_trip: [
+    seedEntry('Trip #TR-221', 'Antar 4 paket ke Kaliwates, driver Pak Slamet.', 'proses', 24000, 'Jember'),
+    seedEntry('Trip #TR-222', 'Antar 6 paket ke Tegal Besar, selesai.', 'selesai', 36000, 'Jember'),
+    seedEntry('Trip #TR-223', 'Rute gudang → kios, menunggu driver.', 'baru', 18000, 'Jember'),
+  ],
+  ewallet: [
+    seedEntry('Top-up saldo koloni', 'Rp2.500.000 dari admin untuk operasional kasir.', 'selesai', 2500000, 'Sarang Pay'),
+    seedEntry('Saldo kasir Tegal Besar', 'Saldo berjalan setelah penjualan 1 Desember.', 'selesai', 780000, 'Sarang Pay'),
+    seedEntry('Penarikan kurir', 'Penarikan Rp350.000 ke rekening kurir.', 'proses', 350000, 'Sarang Pay'),
+  ],
+  barang_bekas: [
+    seedEntry('Rak kayu 3 tingkat', 'Bekas display parfum, masih kuat, 180 x 90 cm.', 'selesai', 350000, 'Jember'),
+    seedEntry('Botol kaca 50 ml (25 pcs)', 'Sisa batch produksi, kondisi baru tanpa tutup.', 'selesai', 125000, 'Gudang Sarang'),
+    seedEntry('Meja kasir bekas', 'Meja kayu 120 cm, sedikit lecet di sudut.', 'proses', 450000, 'Kios Tegal Besar'),
+  ],
+  tiket_kereta: [
+    seedEntry('Jember → Surabaya Gubeng', 'GAPEKA 2025, estimasi 3 jam 20 menit.', 'selesai', 90000, 'Stasiun Jember'),
+    seedEntry('Jember → Malang', 'Kereta ekonomi, estimasi 2 jam 45 menit.', 'selesai', 65000, 'Stasiun Jember'),
+    seedEntry('Jember → Jakarta Gambir', 'Kelas eksekutif malam, estimasi 13 jam.', 'baru', 320000, 'Stasiun Jember'),
+  ],
+  wa_log: [
+    seedEntry('Follow-up reseller Malang', 'Kirim katalog parfum, menunggu konfirmasi order.', 'proses', 0, 'WhatsApp'),
+    seedEntry('Konfirmasi pesanan #SR-1202', 'Pembayaran tunai dikonfirmasi, paket disiapkan.', 'selesai', 0, 'WhatsApp'),
+    seedEntry('Broadcast stok baru', 'Kirim katalog Oud Expo ke 120 reseller.', 'baru', 0, 'WhatsApp'),
+  ],
+  authenticator: [
+    seedEntry('Akun Admin Sarang', 'TOTP aktif, 8 kode cadangan tersimpan aman.', 'selesai', 0, 'Authenticator'),
+    seedEntry('Akun Kasir Tegal Besar', 'TOTP aktif untuk login perangkat kasir.', 'selesai', 0, 'Authenticator'),
+    seedEntry('Akun Reseller Malang', 'Menunggu aktivasi 2FA dari admin.', 'proses', 0, 'Authenticator'),
+  ],
+  jejaring: [
+    seedEntry('Aliansi Parfum Jember', '5 toko parfum, bagi hasil 8% per penjualan.', 'selesai', 0, 'Jember'),
+    seedEntry('Jejaring Reseller Malang', '12 reseller aktif, target 40 order per bulan.', 'proses', 0, 'Malang'),
+    seedEntry('Kemitraan Botol Surabaya', 'Supplier botol kaca, termin pembayaran 14 hari.', 'baru', 0, 'Surabaya'),
+  ],
+  koloni: [
+    seedEntry('Koloni Sarang Jember', '128 semut aktif, 6 ratu, 3 kios.', 'selesai', 0, 'Jember'),
+    seedEntry('Koloni Sarang Malang', '34 semut aktif, fokus reseller parfum.', 'proses', 0, 'Malang'),
+    seedEntry('Koloni Sarang Surabaya', '21 semut aktif, pengiriman botol dan kemasan.', 'baru', 0, 'Surabaya'),
+  ],
+  pindai_qr: [
+    seedEntry('Pindai stiker Marbella EDP', 'Batch MB-2411, 24 botol terverifikasi.', 'selesai', 0, 'Gudang Sarang'),
+    seedEntry('Pindai QR reseller', 'Verifikasi kartu reseller Malang.', 'proses', 0, 'Malang'),
+    seedEntry('Pindai QR retur', 'Cek serial botol retur dari Surabaya.', 'baru', 0, 'Gudang Sarang'),
+  ],
+  qr: [
+    seedEntry('Stiker QR Marbella EDP', '24 stiker siap cetak untuk batch MB-2411.', 'selesai', 0, 'Gudang Sarang'),
+    seedEntry('QR Gift Box Duo', '12 QR untuk paket hadiah edisi Desember.', 'proses', 0, 'Gudang Sarang'),
+    seedEntry('QR Reseller Malang', 'Kartu QR untuk 12 reseller aktif.', 'baru', 0, 'Malang'),
+  ],
+  tracing: [
+    seedEntry('Tracing batch MB-2411', '24 botol: 18 terjual, 6 masih di gudang.', 'selesai', 0, 'Gudang Sarang'),
+    seedEntry('Tracing serial SR-1201', 'Dua botol Marbella EDP terhubung ke struk kasir.', 'selesai', 0, 'Kios Tegal Besar'),
+    seedEntry('Tracing retur SR-1198', 'Satu botol retur karena kemasan penyok.', 'proses', 0, 'Gudang Sarang'),
+  ],
+  membership: [
+    seedEntry('Aisyah — Reseller', 'Aktif sejak 2024, 42 transaksi, level Emas.', 'selesai', 0, 'Jember'),
+    seedEntry('Budi — Kasir', 'Kasir Kios Tegal Besar, shift pagi.', 'selesai', 0, 'Jember'),
+    seedEntry('Citra — Semut', 'Anggota baru, minat konten live selling.', 'proses', 0, 'Malang'),
+  ],
+  pustaka: [
+    seedEntry('Buku Panduan Meracik Parfum', 'Edisi 2025, 84 halaman, akses anggota aktif.', 'selesai', 0, 'Pustaka Sarang'),
+    seedEntry('SOP Live Selling', 'Panduan host: pembuka, demo, closing, dan follow-up.', 'selesai', 0, 'Pustaka Sarang'),
+    seedEntry('Katalog Aroma', 'Daftar 36 aroma dan pasangan produknya.', 'proses', 0, 'Pustaka Sarang'),
+  ],
+  cctv: [
+    seedEntry('Kamera Gudang', 'Online, rekaman 7 hari, sudut rak parfum.', 'selesai', 0, 'Gudang Sarang'),
+    seedEntry('Kamera Kios Tegal Besar', 'Online, rekaman 7 hari, area kasir.', 'selesai', 0, 'Kios Tegal Besar'),
+    seedEntry('Kamera Studio Live', 'Offline, menunggu penggantian adaptor.', 'proses', 0, 'Studio Sarang'),
+  ],
+  live_console: [
+    seedEntry('Sesi Live 12.12', 'Host Rina, 1.240 penonton, 38 pesanan.', 'selesai', 0, 'TikTok LIVE'),
+    seedEntry('Sesi Live Malam', 'Host Dinda, demo Oud Expo dan bundling.', 'proses', 0, 'TikTok LIVE'),
+    seedEntry('Sesi Live Jastip', 'Host Rina, pembukaan batch Tokyo.', 'baru', 0, 'TikTok LIVE'),
+  ],
+  theater_editor: [
+    seedEntry('Template Premium Showcase', '8 scene, overlay harga dan stok, durasi 12 detik.', 'selesai', 0, 'Editor Teater'),
+    seedEntry('Template Fast Scan', 'Transisi cepat untuk demo banyak botol.', 'selesai', 0, 'Editor Teater'),
+    seedEntry('Template Shake Demo', 'Efek getar untuk penawaran kilat.', 'proses', 0, 'Editor Teater'),
+  ],
+  akun: [
+    seedEntry('Admin Sarang', 'Akses penuh, akun Odoo admin, 2FA aktif.', 'selesai', 0, 'Jember'),
+    seedEntry('Ratu Jember', 'Mengelola koloni, aktivitas, dan kurasi katalog.', 'selesai', 0, 'Jember'),
+    seedEntry('Kasir Tegal Besar', 'Akses kasir dan struk, tanpa pengaturan Odoo.', 'selesai', 0, 'Jember'),
+  ],
+};
+
+async function seedTheaterState(env) {
+  const now = Date.now();
+  const channel = 'live';
+  const summary = { session: 0, control: 0, gifts: 0, events: 0, coins: 0 };
+
+  const sessionRow = await env.DB.prepare(
+    "SELECT id, state, gift_count, diamond_count FROM theater_sessions WHERE id = 'ts_seed_1212_live' LIMIT 1",
+  ).first();
+  if (!sessionRow) {
+    await env.DB.prepare(
+      `INSERT INTO theater_sessions (id,channel,name,brand,state,host_status,current_product_id,current_product_name,current_product_detail,tiktok_username,gift_count,diamond_count,started_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).bind(
+      'ts_seed_1212_live', channel, 'Live Parfum 12.12', 'lokal', 'live', 'live', 1,
+      'Marbella EDP 50 ml', 'Eau de parfum floral woody, batch MB-2411', '@sarangparfum',
+      38, 1240, now - 3600000, now - 3600000, now - 60000,
+    ).run();
+    summary.session = 1;
+  } else if (Number(sessionRow.gift_count || 0) < 38 || Number(sessionRow.diamond_count || 0) < 1240) {
+    await env.DB.prepare('UPDATE theater_sessions SET gift_count = MAX(gift_count, 38), diamond_count = MAX(diamond_count, 1240), updated_at = updated_at WHERE id = ?')
+      .bind('ts_seed_1212_live').run();
+    summary.session = 1;
+  }
+
+  const seedControlState = {
+    scene: 'bottle',
+    profile: 'premium-showcase',
+    editorSettings: {
+      scene: 'bottle',
+      profile: 'premium-showcase',
+      wordmark: 'SARANG PARFUM',
+      subtitle: 'Live 12.12 · Marbella EDP',
+      bannerText: 'Gratis ongkir Jember kota',
+      lighting: { ambient: 0.35, directional: 1.2 },
+      overlays: { engagement: true, coin: true, live: true, status: false },
+      product: {
+        name: 'Marbella EDP 50 ml',
+        price: 185000,
+        cta: 'ORDER',
+        notes: 'Batch MB-2411 · stok 24',
+        variant: 'EDP',
+      },
+    },
+    editorLayout: [],
+    editorOverrides: {},
+    updatedAt: now - 60000,
+  };
+  const controlRow = await env.DB.prepare('SELECT state FROM theater_control_state WHERE channel = ?').bind(channel).first();
+  if (!controlRow) {
+    await env.DB.prepare('INSERT INTO theater_control_state (channel, state, updated_at) VALUES (?,?,?)')
+      .bind(channel, JSON.stringify(seedControlState), now - 60000).run();
+    summary.control = 1;
+  } else {
+    let state = {};
+    try { state = JSON.parse(controlRow.state || '{}'); } catch { state = {}; }
+    if (!state || typeof state !== 'object') state = {};
+    let changed = false;
+    for (const [key, value] of Object.entries(seedControlState)) {
+      if (key === 'editorSettings' || key === 'updatedAt') continue;
+      if (state[key] === undefined) { state[key] = value; changed = true; }
+    }
+    const settings = state.editorSettings && typeof state.editorSettings === 'object'
+      ? { ...state.editorSettings }
+      : {};
+    for (const [key, value] of Object.entries(seedControlState.editorSettings)) {
+      if (settings[key] === undefined) { settings[key] = value; changed = true; }
+    }
+    state.editorSettings = settings;
+    if (changed) {
+      state.updatedAt = now;
+      await env.DB.prepare('UPDATE theater_control_state SET state = ?, updated_at = ? WHERE channel = ?')
+        .bind(JSON.stringify(state), now, channel).run();
+      summary.control = 1;
+    }
+  }
+
+  const gifts = [
+    ['rina_parfum', 'Rina Jember', 'Rose Bouquet', 199, 2],
+    ['dinda_live', 'Dinda', 'Golden Perfume', 499, 3],
+    ['aisyah_reseller', 'Aisyah', 'Crown', 99, 1],
+  ];
+  for (let index = 0; index < gifts.length; index += 1) {
+    const [username, nickname, gift, diamonds, tier] = gifts[index];
+    const existing = await env.DB.prepare(
+      'SELECT id FROM theater_gift_queue WHERE channel = ? AND username = ? AND gift_name = ? LIMIT 1',
+    ).bind(channel, username, gift).first();
+    if (!existing) {
+      await env.DB.prepare(
+        'INSERT INTO theater_gift_queue (channel, username, nickname, avatar, gift_name, diamonds, tier, ts) VALUES (?,?,?,?,?,?,?,?)',
+      ).bind(channel, username, nickname, '', gift, diamonds, tier, now - (gifts.length - index) * 45000).run();
+      summary.gifts += 1;
+    }
+  }
+
+  const events = [
+    ['join', 'sarah_jember', { viewer: 'sarah_jember' }],
+    ['comment', 'Marbella EDP masih ada stok?', { viewer: 'budi_parfum', text: 'Marbella EDP masih ada stok?' }],
+    ['gift', 'Rina Jember · Rose Bouquet', { viewer: 'rina_parfum', gift: 'Rose Bouquet', diamonds: 199 }],
+    ['share', 'Live dibagikan 12 kali', { shares: 12 }],
+    ['comment', 'Oud Expo bisa COD Jember?', { viewer: 'citra_malang', text: 'Oud Expo bisa COD Jember?' }],
+  ];
+  for (let index = 0; index < events.length; index += 1) {
+    const [type, subject, data] = events[index];
+    const existing = await env.DB.prepare(
+      'SELECT seq FROM theater_live_events WHERE channel = ? AND type = ? AND subject = ? LIMIT 1',
+    ).bind(channel, type, subject).first();
+    if (!existing) {
+      await env.DB.prepare('INSERT INTO theater_live_events (channel, type, subject, data, ts) VALUES (?,?,?,?,?)')
+        .bind(channel, type, subject, JSON.stringify(data), now - (events.length - index) * 50000).run();
+      summary.events += 1;
+    }
+  }
+
+  const coinRow = await env.DB.prepare('SELECT coins, new_viewers FROM theater_coin_drive WHERE channel = ?').bind(channel).first();
+  if (!coinRow) {
+    await env.DB.prepare('INSERT INTO theater_coin_drive (channel, coins, new_viewers, updated_at) VALUES (?,?,?,?)')
+      .bind(channel, 1240, 87, now - 60000).run();
+    summary.coins = 1;
+  } else if (Number(coinRow.coins || 0) < 1240) {
+    await env.DB.prepare('UPDATE theater_coin_drive SET coins = ?, new_viewers = MAX(new_viewers, ?), updated_at = ? WHERE channel = ?')
+      .bind(1240, 87, now, channel).run();
+    summary.coins = 1;
+  }
+
+  return summary;
+}
+
+async function seedMissingRecords(env, { onlyEmptyDatabase = false } = {}) {
+  if (onlyEmptyDatabase) {
+    const total = await env.DB.prepare('SELECT COUNT(*) AS total FROM records WHERE deleted = 0').first();
+    if (Number(total?.total || 0) > 0) return { added: 0, collections: 0 };
+  }
+  const now = Date.now();
+  let added = 0;
+  let collections = 0;
+  for (const [collection, items] of Object.entries(SEED_RECORDS)) {
+    const count = await env.DB.prepare(
+      'SELECT COUNT(*) AS total FROM records WHERE collection = ? AND deleted = 0',
+    ).bind(collection).first();
+    if (Number(count?.total || 0) > 0) continue;
+    collections += 1;
+    const statements = items.map((data, index) => {
+      added += 1;
+      const stamp = now - index * 3600000;
+      return env.DB.prepare(
+        'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, NULL, ?, ?, ?, 0, 0)',
+      ).bind(crypto.randomUUID(), collection, JSON.stringify(data), stamp, stamp);
+    });
+    if (statements.length) await env.DB.batch(statements);
+  }
+  return { added, collections };
+}
+
 function menusForRole(role) {
   return MENUS.filter((menu) => {
     if (role === 'admin') return true;
@@ -78,6 +407,8 @@ function jsonBody(data, status = 200) {
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
   });
 }
+function json(status, data) { return jsonBody(data, status); }
+async function readBody(req) { try { return await req.json(); } catch { return {}; } }
 
 function problem(status, code, detail) {
   return new Response(JSON.stringify({ status, code, detail }), {
@@ -221,6 +552,47 @@ const SCHEMA = [
      pushed_at INTEGER NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS theater_product_pushes_session_idx ON theater_product_pushes (session_id, pushed_at)`,
+  `CREATE TABLE IF NOT EXISTS theater_control_state (
+     channel TEXT PRIMARY KEY,
+     state TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS theater_commands (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     channel TEXT NOT NULL,
+     command TEXT NOT NULL,
+     payload TEXT NOT NULL DEFAULT '{}',
+     source TEXT NOT NULL DEFAULT 'sarang',
+     ts INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_commands_channel_idx ON theater_commands (channel, id)`,
+  `CREATE TABLE IF NOT EXISTS theater_gift_queue (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     channel TEXT NOT NULL,
+     username TEXT NOT NULL,
+     nickname TEXT NOT NULL DEFAULT '',
+     avatar TEXT NOT NULL DEFAULT '',
+     gift_name TEXT NOT NULL,
+     diamonds INTEGER NOT NULL DEFAULT 1,
+     tier INTEGER NOT NULL DEFAULT 1,
+     ts INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_gift_queue_channel_idx ON theater_gift_queue (channel, id)`,
+  `CREATE TABLE IF NOT EXISTS theater_coin_drive (
+     channel TEXT PRIMARY KEY,
+     coins INTEGER NOT NULL DEFAULT 0,
+     new_viewers INTEGER NOT NULL DEFAULT 0,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS theater_live_events (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     channel TEXT NOT NULL,
+     type TEXT NOT NULL,
+     subject TEXT NOT NULL DEFAULT '',
+     data TEXT NOT NULL DEFAULT '{}',
+     ts INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_live_events_channel_idx ON theater_live_events (channel, seq)`,
 ];
 
 let schemaPromise = null;
@@ -259,6 +631,8 @@ function ensureSchema(env) {
           env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
         ]);
       }
+      await seedMissingRecords(env, { onlyEmptyDatabase: true });
+      await seedTheaterState(env);
     })().catch((error) => {
       schemaPromise = null;
       throw error;
@@ -762,6 +1136,15 @@ async function handleState(request, env, ctx) {
   });
 }
 
+async function handleSeed(request, env) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh mengisi data awal.');
+  const result = await seedMissingRecords(env);
+  const theater = await seedTheaterState(env);
+  return jsonBody({ ok: true, ...result, theater, at: new Date().toISOString() });
+}
+
 async function handleRecords(request, env, url) {
   const session = await currentSession(request, env);
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
@@ -965,7 +1348,9 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    const theaterRes = await handleTheater(request, url, env);
+    let theaterRes = null;
+    try { theaterRes = await handleTheater(request, url, env); }
+    catch (error) { return problem(500, 'theater_error', String(error && error.stack ? error.stack : error)); }
     if (theaterRes) return theaterRes;
 
     if (url.pathname === '/healthz') {
@@ -1000,6 +1385,7 @@ export default {
           return jsonBody({ ok: true });
         }
         if (url.pathname === '/api/state' && request.method === 'GET') return handleState(request, env, ctx);
+        if (url.pathname === '/api/seed' && request.method === 'POST') return handleSeed(request, env);
         if (url.pathname === '/api/records') return handleRecords(request, env, url);
         if (url.pathname.startsWith('/api/records/') && request.method === 'DELETE') {
           return handleDelete(request, env, decodeURIComponent(url.pathname.slice('/api/records/'.length)));
@@ -1019,54 +1405,183 @@ export default {
     return env.ASSETS.fetch(request);
   },
 };
-// ---------- In-memory theater live state (no separate Node backend) ----------
-const THEATER_STATE = {
-  channels: new Map(),
-};
-function getChannel(name) {
-  name = name || 'live';
-  if (!THEATER_STATE.channels.has(name)) {
-    THEATER_STATE.channels.set(name, { commands: [], cursor: 0, state: { updatedAt: Date.now() } });
+// ---------- D1-backed theater live state (shared across Worker isolates) ----------
+async function ensureChannel(env, channel) {
+  channel = channel || 'live';
+  await ensureSchema(env);
+  const row = await env.DB.prepare('SELECT channel FROM theater_control_state WHERE channel = ?').bind(channel).first();
+  if (!row) {
+    await env.DB.prepare('INSERT INTO theater_control_state (channel, state, updated_at) VALUES (?,?,?)')
+      .bind(channel, JSON.stringify({ updatedAt: Date.now() }), Date.now()).run();
   }
-  return THEATER_STATE.channels.get(name);
-}
-const giftQueues = new Map();
-function getQueue(name) {
-  name = name || 'live';
-  if (!giftQueues.has(name)) giftQueues.set(name, []);
-  return giftQueues.get(name);
-}
-const coinDrives = new Map();
-function getCoinDrive(name) {
-  name = name || 'live';
-  if (!coinDrives.has(name)) coinDrives.set(name, { coins: 0, prompts: 0, updatedAt: Date.now() });
-  return coinDrives.get(name);
-}
-const liveEventFeeds = new Map();
-function getLiveFeed(name) {
-  name = name || 'live';
-  if (!liveEventFeeds.has(name)) liveEventFeeds.set(name, { items: [], cursor: 0 });
-  return liveEventFeeds.get(name);
-}
-let liveEventSeq = 0;
-function applyTheaterState(ch, body) {
-  const incoming = body.state ?? body;
-  const { channel: _c, state: _s, ...fields } = incoming;
-  ch.state = { ...fields, updatedAt: Date.now() };
+  return channel;
 }
 
-function json(status, body) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
-  });
+async function pushControlCommand(env, channel, command, payload, source) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  await ensureChannel(env, channel);
+  const ts = Date.now();
+  const res = await env.DB.prepare('INSERT INTO theater_commands (channel, command, payload, source, ts) VALUES (?,?,?,?,?)')
+    .bind(channel, command, JSON.stringify(payload || {}), source || 'sarang', ts).run();
+  const id = res?.meta?.last_row_id;
+  return { id, command, payload: payload || {}, source: source || 'sarang', ts };
 }
 
-async function readBody(req) {
-  try { return await req.json(); } catch { return {}; }
+async function pollControlCommands(env, channel, since) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const rows = await env.DB.prepare('SELECT id, command, payload, source, ts FROM theater_commands WHERE channel = ? AND id > ? ORDER BY id ASC')
+    .bind(channel, Number(since) || 0).all();
+  const commands = (rows?.results || []).map((r) => ({
+    id: r.id,
+    command: r.command,
+    payload: safeJson(r.payload, {}),
+    source: r.source,
+    ts: r.ts,
+  }));
+  const cursor = commands.length ? commands[commands.length - 1].id : (Number(since) || 0);
+  return { commands, cursor };
 }
 
-// ---------- Theater endpoint handler (returns Response or null) ----------
+async function getControlState(env, channel) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  await ensureChannel(env, channel);
+  const row = await env.DB.prepare('SELECT state FROM theater_control_state WHERE channel = ?').bind(channel).first();
+  return safeJson(row?.state, { updatedAt: Date.now() });
+}
+
+async function setControlState(env, channel, state) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  await ensureChannel(env, channel);
+  const row = await env.DB.prepare('SELECT state FROM theater_control_state WHERE channel = ?').bind(channel).first();
+  const previous = safeJson(row?.state, {});
+  const merge = (base, patch) => {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch;
+    const out = base && typeof base === 'object' && !Array.isArray(base) ? { ...base } : {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      if (value && typeof value === 'object' && !Array.isArray(value) && out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])) {
+        out[key] = merge(out[key], value);
+      } else {
+        out[key] = value;
+      }
+    }
+    return out;
+  };
+  const incoming = state && typeof state === 'object' ? state : {};
+  const editorKeys = new Set(['editorLayout', 'editorOverrides', 'editorSettings', 'updatedAt']);
+  // The theater editor autosaves a full display snapshot on load. Its stale
+  // scene/quote fields must not roll back a live product, host or session.
+  const editorSnapshot = (incoming.editorLayout !== undefined || incoming.editorOverrides !== undefined)
+    && incoming.liveSessionId === undefined
+    && incoming.hostStatus === undefined
+    && incoming.currentProduct === undefined;
+  const next = { ...previous };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (key === 'updatedAt' || value === undefined) continue;
+    if (editorSnapshot && !editorKeys.has(key)) continue;
+    if (key === 'editorSettings') {
+      // Panel editors can autosave an empty snapshot before the server state
+      // finishes loading. Never let that erase the live product/scene settings.
+      if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length) {
+        next.editorSettings = merge(previous.editorSettings, value);
+      }
+      continue;
+    }
+    if (key === 'editorLayout' && Array.isArray(value)) {
+      next.editorLayout = value;
+      continue;
+    }
+    if (key === 'editorOverrides' && value && typeof value === 'object') {
+      next.editorOverrides = value;
+      continue;
+    }
+    next[key] = merge(previous[key], value);
+  }
+  next.updatedAt = Date.now();
+  await env.DB.prepare('UPDATE theater_control_state SET state = ?, updated_at = ? WHERE channel = ?')
+    .bind(JSON.stringify(next), next.updatedAt, channel).run();
+  return next;
+}
+
+async function getGiftQueue(env, channel) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const rows = await env.DB.prepare('SELECT id, username, nickname, avatar, gift_name, diamonds, tier, ts FROM theater_gift_queue WHERE channel = ? ORDER BY id ASC')
+    .bind(channel).all();
+  return (rows?.results || []).map((r) => ({
+    id: r.id, username: r.username, nickname: r.nickname, avatar: r.avatar,
+    giftName: r.gift_name, diamonds: r.diamonds, tier: r.tier, served: false, ts: r.ts,
+  }));
+}
+
+async function enqueueGift(env, channel, item) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const ts = Date.now();
+  const res = await env.DB.prepare('INSERT INTO theater_gift_queue (channel, username, nickname, avatar, gift_name, diamonds, tier, ts) VALUES (?,?,?,?,?,?,?,?)')
+    .bind(channel, item.username, item.nickname || '', item.avatar || '', item.giftName, item.diamonds || 1, item.tier || 1, ts).run();
+  const id = res?.meta?.last_row_id;
+  return { id, username: item.username, nickname: item.nickname || '', avatar: item.avatar || '', giftName: item.giftName, diamonds: item.diamonds || 1, tier: item.tier || 1, served: false, ts };
+}
+
+async function serveGift(env, channel, id) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const row = await env.DB.prepare('SELECT id, username, nickname, avatar, gift_name, diamonds, tier, ts FROM theater_gift_queue WHERE channel = ? AND id = ?')
+    .bind(channel, Number(id)).first();
+  if (!row) return null;
+  await env.DB.prepare('DELETE FROM theater_gift_queue WHERE channel = ? AND id = ?').bind(channel, Number(id)).run();
+  return { id: row.id, username: row.username, nickname: row.nickname, avatar: row.avatar, giftName: row.gift_name, diamonds: row.diamonds, tier: row.tier, served: true, ts: row.ts };
+}
+
+async function getCoinDrive(env, channel) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const row = await env.DB.prepare('SELECT coins, new_viewers, updated_at FROM theater_coin_drive WHERE channel = ?').bind(channel).first();
+  if (!row) return { coins: 0, newViewers: 0, updatedAt: Date.now() };
+  return { coins: row.coins, newViewers: row.new_viewers, updatedAt: row.updated_at };
+}
+
+async function addCoin(env, channel, amount) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const now = Date.now();
+  const existing = await env.DB.prepare('SELECT coins, new_viewers FROM theater_coin_drive WHERE channel = ?').bind(channel).first();
+  if (existing) {
+    await env.DB.prepare('UPDATE theater_coin_drive SET coins = coins + ?, updated_at = ? WHERE channel = ?').bind(amount, now, channel).run();
+  } else {
+    await env.DB.prepare('INSERT INTO theater_coin_drive (channel, coins, new_viewers, updated_at) VALUES (?,?,?,?)').bind(channel, amount, 0, now).run();
+  }
+  return getCoinDrive(env, channel);
+}
+
+async function getLiveFeed(env, channel, since) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const rows = await env.DB.prepare('SELECT seq, type, subject, data, ts FROM theater_live_events WHERE channel = ? AND seq > ? ORDER BY seq ASC')
+    .bind(channel, Number(since) || 0).all();
+  const items = (rows?.results || []).map((r) => ({ seq: r.seq, type: r.type, subject: r.subject, data: safeJson(r.data, {}), ts: r.ts }));
+  const cursor = items.length ? items[items.length - 1].seq : (Number(since) || 0);
+  return { items, cursor };
+}
+
+async function pushLiveEvent(env, channel, event) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const ts = Date.now();
+  const res = await env.DB.prepare('INSERT INTO theater_live_events (channel, type, subject, data, ts) VALUES (?,?,?,?,?)')
+    .bind(channel, event.type, event.subject || '', JSON.stringify(event.data || {}), ts).run();
+  const seq = res?.meta?.last_row_id;
+  return { ...event, seq, ts };
+}
+
+function safeJson(value, fallback) {
+  try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
+}
 
 // ---------------------------------------------------------------------------
 // Persisted theater live sessions (D1 + best-effort Odoo)
@@ -1178,8 +1693,7 @@ async function getTheaterSession(env, id) {
 
 async function getCurrentTheaterSession(env, channel = 'live') {
   await ensureSchema(env);
-  let row = await env.DB.prepare(`SELECT * FROM theater_sessions WHERE channel = ? AND state IN ('draft','live') ORDER BY updated_at DESC LIMIT 1`).bind(channel).first();
-  if (!row) row = await env.DB.prepare(`SELECT * FROM theater_sessions WHERE channel = ? ORDER BY updated_at DESC LIMIT 1`).bind(channel).first();
+  let row = await env.DB.prepare(`SELECT * FROM theater_sessions WHERE channel = ? ORDER BY updated_at DESC LIMIT 1`).bind(channel).first();
   return theaterSessionRow(row);
 }
 
@@ -1225,22 +1739,102 @@ async function pushTheaterProduct(env, sessionId, product) {
     currentProduct: { id: product.id ?? null, name: product.name, detail: product.detail || product.description || '' },
     state: session.state === 'draft' ? 'live' : session.state,
   });
+  if (updated) {
+    const state = await getControlState(env, updated.channel);
+    const settings = state?.editorSettings && typeof state.editorSettings === 'object'
+      ? { ...state.editorSettings }
+      : {};
+    settings.product = {
+      name: product.name,
+      price: product.price ?? null,
+      cta: product.cta || settings.product?.cta || 'QUOTE',
+      notes: product.detail || product.description || '',
+      variant: product.variant || settings.product?.variant || 'EDP',
+      image: product.image || product.imageUrl || '',
+      visible: true,
+    };
+    settings.scene = 'result';
+    await setControlState(env, updated.channel, {
+      ...state,
+      scene: 'result',
+      status: 'product',
+      quoteName: product.name,
+      quotePrice: product.price ?? null,
+      quoteDetail: product.detail || product.description || '',
+      currentProduct: updated.currentProduct,
+      liveSessionId: updated.id,
+      hostStatus: updated.hostStatus,
+      editorSettings: settings,
+    });
+  }
   return { session: updated, product };
 }
 
-async function updateSessionAggregates(env, channel, giftCount, diamondCount) {
+async function updateSessionAggregates(env, channel, giftDelta, diamondCount) {
   try {
     const session = await getCurrentTheaterSession(env, channel);
     if (!session) return;
-    await updateTheaterSession(env, session.id, { giftCount, diamondCount });
+    await updateTheaterSession(env, session.id, {
+      giftCount: Number(session.giftCount || 0) + Number(giftDelta || 0),
+      diamondCount,
+    });
   } catch {
     /* best-effort */
   }
 }
 
+async function addNewViewers(env, channel, amount = 1) {
+  await ensureSchema(env);
+  channel = channel || 'live';
+  const now = Date.now();
+  const existing = await env.DB.prepare('SELECT channel FROM theater_coin_drive WHERE channel = ?').bind(channel).first();
+  if (existing) {
+    await env.DB.prepare('UPDATE theater_coin_drive SET new_viewers = new_viewers + ?, updated_at = ? WHERE channel = ?')
+      .bind(Number(amount) || 1, now, channel).run();
+  } else {
+    await env.DB.prepare('INSERT INTO theater_coin_drive (channel, coins, new_viewers, updated_at) VALUES (?,?,?,?)')
+      .bind(channel, 0, Number(amount) || 1, now).run();
+  }
+  return getCoinDrive(env, channel);
+}
+
 async function handleTheater(req, url, env) {
   const path = url.pathname;
   const method = req.method;
+
+  // Host auth gating for persisted live-session control.
+  if (path.startsWith('/api/theater/')) {
+    const session = await currentSession(req, env);
+    if (!session) return problem(401, 'unauthenticated', 'Login host diperlukan.');
+  }
+
+  // Product catalog used by the Flutter Live Console. The site has no Odoo
+  // upstream, so serve the local D1 catalog instead of proxying to a 404.
+  if (path === '/v1/products' && method === 'GET') {
+    await ensureSchema(env);
+    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 50)));
+    const query = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const category = (url.searchParams.get('category') || '').trim().toLowerCase();
+    const rows = await env.DB.prepare("SELECT id, data FROM records WHERE collection = 'produk' AND deleted = 0 ORDER BY updated_at DESC LIMIT 300").all();
+    const items = (rows?.results || []).map((row, index) => {
+      let data = {};
+      try { data = JSON.parse(row.data || '{}'); } catch { data = {}; }
+      return {
+        id: index + 1,
+        name: data.name || 'Produk',
+        code: data.sku || null,
+        price: Number(data.amount || 0),
+        currency: 'Rp',
+        category: data.category || null,
+        description: data.description || null,
+        cta: 'ORDER',
+        active: true,
+      };
+    }).filter((item) => (!query || item.name.toLowerCase().includes(query))
+      && (!category || String(item.category || '').toLowerCase() === category))
+      .slice(0, limit);
+    return json(200, { items, nextCursor: null });
+  }
 
   // health
   if (path === '/api/health' && method === 'GET') {
@@ -1250,137 +1844,150 @@ async function handleTheater(req, url, env) {
   // control POST (push command)
   if (path === '/control' && method === 'POST') {
     const body = await readBody(req);
-    const ch = getChannel(body.channel ?? 'live');
-    const cmd = { id: ++ch.cursor, command: body.command ?? 'chat', payload: body.payload ?? {}, source: body.source ?? 'sarang', ts: Date.now() };
-    ch.commands.push(cmd);
+    const chName = body.channel ?? 'live';
+    const cmd = await pushControlCommand(env, chName, body.command ?? 'chat', body.payload ?? {}, body.source ?? 'sarang');
     return json(200, { ok: true, command: cmd });
   }
   // control GET (poll)
   if (path === '/control' && method === 'GET') {
-    const ch = getChannel(url.searchParams.get('channel') ?? 'live');
+    const chName = url.searchParams.get('channel') ?? 'live';
     const since = Number(url.searchParams.get('since') ?? 0);
-    const commands = ch.commands.filter((c) => c.id > since);
-    return json(200, { commands, cursor: commands.length ? commands[commands.length - 1].id : since });
+    const { commands, cursor } = await pollControlCommands(env, chName, since);
+    return json(200, { commands, cursor });
   }
   // control/state POST
   if (path === '/control/state' && method === 'POST') {
     const body = await readBody(req);
-    const ch = getChannel(body.channel ?? 'live');
-    applyTheaterState(ch, body);
+    const chName = body.channel ?? 'live';
+    await setControlState(env, chName, body.state ?? body);
     return json(200, { ok: true });
   }
   // control/state GET
   if (path === '/control/state' && method === 'GET') {
-    const ch = getChannel(url.searchParams.get('channel') ?? 'live');
-    return json(200, ch.state);
+    const chName = url.searchParams.get('channel') ?? 'live';
+    const state = await getControlState(env, chName);
+    return json(200, state);
   }
+  // compat /api/control/state
+  if (path === '/api/control/state' && method === 'POST') {
+    const body = await readBody(req);
+    const chName = body.channel ?? 'live';
+    await setControlState(env, chName, body.state ?? body);
+    return json(200, { ok: true });
+  }
+  if (path === '/api/control/state' && method === 'GET') {
+    const chName = url.searchParams.get('channel') ?? 'live';
+    const state = await getControlState(env, chName);
+    return json(200, state);
+  }
+
   // gift-queue GET
   if (path === '/api/gift-queue' && method === 'GET') {
     const name = url.searchParams.get('channel') ?? 'live';
-    return json(200, { ok: true, channel: name, items: getQueue(name) });
+    const items = await getGiftQueue(env, name);
+    return json(200, { ok: true, channel: name, items, queue: items });
   }
   // gift-queue POST (enqueue)
   if (path === '/api/gift-queue' && method === 'POST') {
     const body = await readBody(req);
     const name = body.channel ?? 'live';
-    const q = getQueue(name);
-    const item = { id: q.length + 1, username: body.username ?? 'viewer_demo', nickname: body.nickname ?? '', avatar: body.avatar ?? '', giftName: body.giftName ?? 'Simulasi', diamonds: body.diamonds ?? 1, tier: body.tier ?? 1, served: false, ts: Date.now() };
-    q.push(item);
-    const ch = getChannel(name);
-    ch.commands.push({ id: ++ch.cursor, command: 'gift', payload: { tier: item.tier, username: item.username, nickname: item.nickname, avatar: item.avatar, giftName: item.giftName, diamonds: item.diamonds, queueId: item.id }, source: 'sarang', ts: Date.now() });
-    // coin drive
-    const cd = getCoinDrive(name);
-    cd.coins += (item.diamonds || 1);
-    cd.updatedAt = Date.now();
-    await updateSessionAggregates(env, name, q.length, cd.coins);
+    const item = await enqueueGift(env, name, {
+      username: body.username ?? 'viewer_demo',
+      nickname: body.nickname ?? '',
+      avatar: body.avatar ?? '',
+      giftName: body.giftName ?? 'Simulasi',
+      diamonds: body.diamonds ?? 1,
+      tier: body.tier ?? 1,
+    });
+    const chName = name;
+    await pushControlCommand(env, chName, 'gift', { tier: item.tier, username: item.username, nickname: item.nickname, avatar: item.avatar, giftName: item.giftName, diamonds: item.diamonds, queueId: item.id }, 'sarang');
+    const cd = await addCoin(env, name, item.diamonds || 1);
+    await updateSessionAggregates(env, name, 1, cd.coins);
     return json(200, { ok: true, item });
   }
   // gift-queue/serve POST
   if (path === '/api/gift-queue/serve' && method === 'POST') {
     const body = await readBody(req);
     const name = body.channel ?? 'live';
-    const q = getQueue(name);
-    const idx = q.findIndex((it) => it.id === Number(body.id));
-    if (idx === -1) return json(404, { error: 'Antrian tidak ditemukan' });
-    const served = { ...q[idx], served: true };
-    q.splice(idx, 1);
-    const ch = getChannel(name);
-    ch.commands.push({ id: ++ch.cursor, command: 'serveGift', payload: { id: served.id, tier: served.tier, username: served.username }, source: 'sarang', ts: Date.now() });
-    const cd2 = getCoinDrive(name);
-    await updateSessionAggregates(env, name, q.length, cd2.coins);
+    const served = await serveGift(env, name, body.id);
+    if (!served) return json(404, { error: 'Antrian tidak ditemukan' });
+    await pushControlCommand(env, name, 'serveGift', { id: served.id, tier: served.tier, username: served.username }, 'sarang');
+    const cd = await getCoinDrive(env, name);
+    await updateSessionAggregates(env, name, 0, cd.coins);
     return json(200, { ok: true, served });
   }
   // coin-drive state GET
   if (path === '/api/coin-drive/state' && method === 'GET') {
     const name = url.searchParams.get('channel') ?? 'live';
-    return json(200, { ok: true, ...getCoinDrive(name) });
+    const cd = await getCoinDrive(env, name);
+    const queue = await getGiftQueue(env, name);
+    const byUser = new Map();
+    for (const item of queue) {
+      const key = String(item.username || 'viewer').replace(/^@/, '');
+      byUser.set(key, (byUser.get(key) || 0) + Number(item.diamonds || 0));
+    }
+    const leaderboard = [...byUser.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([username, coins], index) => ({ rank: index + 1, username, coins }));
+    const goal = 50;
+    const progress = Number(cd.coins || 0);
+    const percent = Math.min(100, Math.round((progress / goal) * 100));
+    return json(200, { ok: true, ...cd, goal, progress, percent, remaining: Math.max(0, goal - progress), leaderboard });
   }
-  // control/state under /api (compat with clients using apiBase)
-  if (path === '/api/control/state' && method === 'POST') {
-    const body = await readBody(req);
-    const ch = getChannel(body.channel ?? 'live');
-    applyTheaterState(ch, body);
-    return json(200, { ok: true });
-  }
-  if (path === '/api/control/state' && method === 'GET') {
-    const ch = getChannel(url.searchParams.get('channel') ?? 'live');
-    return json(200, ch.state);
-  }
-  // live-events (console polling) — mock TikTok live feed
+
+  // live-events (console polling)
   if (path === '/api/live-events' && method === 'GET') {
     const name = url.searchParams.get('channel') ?? 'live';
-    const feed = getLiveFeed(name);
     const since = Number(url.searchParams.get('since') ?? 0);
-    const items = feed.items.filter((e) => e.seq > since);
-    return json(200, { ok: true, channel: name, items, cursor: items.length ? items[items.length - 1].seq : since });
+    const { items, cursor } = await getLiveFeed(env, name, since);
+    return json(200, { ok: true, channel: name, items, events: items, cursor });
   }
   // mock TikTok live simulation
   if (path === '/api/live/simulate' && method === 'POST') {
     const body = await readBody(req);
     const name = body.channel ?? 'live';
     const count = Math.max(1, Math.min(10, Number(body.count ?? 5)));
-    const ch = getChannel(name);
-    const feed = getLiveFeed(name);
-    const q = getQueue(name);
-    const comments = ['kopi dingin', 'marbella', '2', 'QUOTE COFFEE', '1', 'parfum rose', 'EDP', 'QUOTE MARBELLA'];
     const users = ['viewer_demo', 'sari_live', 'budi_99', 'nina_parfum', 'raka_kopi'];
+    const comments = ['kopi dingin', 'marbella', '2', 'QUOTE COFFEE', '1', 'parfum rose', 'EDP', 'QUOTE MARBELLA'];
     const generated = [];
+    let simulatedGifts = 0;
+    let simulatedViewers = 0;
     for (let i = 0; i < count; i++) {
       const roll = Math.random();
       let event;
       if (roll < 0.55) {
         const username = users[Math.floor(Math.random() * users.length)];
         const comment = comments[Math.floor(Math.random() * comments.length)];
-        event = { seq: ++liveEventSeq, type: 'comment', subject: username, data: { comment, avatar: '' }, ts: Date.now() };
-        ch.commands.push({ id: ++ch.cursor, command: 'chat', payload: { username, comment, avatar: '' }, source: 'tiktok-mock', ts: Date.now() });
+        event = await pushLiveEvent(env, name, { type: 'comment', subject: username, data: { comment, avatar: '' } });
+        await pushControlCommand(env, name, 'chat', { username, comment, avatar: '' }, 'tiktok-mock');
       } else if (roll < 0.8) {
         const username = users[Math.floor(Math.random() * users.length)];
         const giftName = ['Rose', 'Coffee', 'Diamond'][Math.floor(Math.random() * 3)];
         const diamonds = [1, 5, 10][Math.floor(Math.random() * 3)];
-        const item = { id: q.length + 1, username, nickname: username, avatar: '', giftName, diamonds, tier: diamonds >= 10 ? 3 : diamonds >= 5 ? 2 : 1, served: false, ts: Date.now() };
-        q.push(item);
-        event = { seq: ++liveEventSeq, type: 'gift', subject: username, data: { giftName, diamonds, tier: item.tier }, ts: Date.now() };
-        ch.commands.push({ id: ++ch.cursor, command: 'gift', payload: { tier: item.tier, username, nickname: username, avatar: '', giftName, diamonds, queueId: item.id }, source: 'tiktok-mock', ts: Date.now() });
-        const cd = getCoinDrive(name);
-        cd.coins += diamonds;
-        cd.updatedAt = Date.now();
+        const item = await enqueueGift(env, name, { username, nickname: username, avatar: '', giftName, diamonds, tier: diamonds >= 10 ? 3 : diamonds >= 5 ? 2 : 1 });
+        event = await pushLiveEvent(env, name, { type: 'gift', subject: username, data: { giftName, diamonds, tier: item.tier } });
+        await pushControlCommand(env, name, 'gift', { tier: item.tier, username, nickname: username, avatar: '', giftName, diamonds, queueId: item.id }, 'tiktok-mock');
+        await addCoin(env, name, diamonds);
+        simulatedGifts += 1;
       } else {
         const username = users[Math.floor(Math.random() * users.length)];
-        event = { seq: ++liveEventSeq, type: 'join', subject: username, data: { message: 'bergabung ke LIVE' }, ts: Date.now() };
-        ch.commands.push({ id: ++ch.cursor, command: 'chat', payload: { username, comment: 'halo semua', avatar: '' }, source: 'tiktok-mock', ts: Date.now() });
+        event = await pushLiveEvent(env, name, { type: 'join', subject: username, data: { message: 'bergabung ke LIVE' } });
+        await pushControlCommand(env, name, 'chat', { username, comment: 'halo semua', avatar: '' }, 'tiktok-mock');
+        simulatedViewers += 1;
       }
-      feed.items.push(event);
       generated.push(event);
     }
-    const cdSim = getCoinDrive(name);
-    await updateSessionAggregates(env, name, getQueue(name).length, cdSim.coins);
+    if (simulatedViewers) await addNewViewers(env, name, simulatedViewers);
+    const cd = await getCoinDrive(env, name);
+    await updateSessionAggregates(env, name, simulatedGifts, cd.coins);
     return json(200, { ok: true, channel: name, count: generated.length, items: generated });
   }
-  // live status (console) — connector not available in Worker
+  // live status
   if (path === '/api/live/status' && method === 'GET') {
     return json(200, { ok: true, supported: false, live: { enabled: false, connected: false, reason: 'Connector TikTok tidak aktif di Worker; mode simulasi konsol.' } });
   }
-  // capabilities (optional)
+  // capabilities
   if (path === '/api/capabilities' && method === 'GET') {
     return json(200, { ok: true, theater: true });
   }
@@ -1397,8 +2004,9 @@ async function handleTheater(req, url, env) {
   if (path === '/api/theater/sessions' && method === 'POST') {
     const body = await readBody(req);
     const session = await createTheaterSession(env, body || {});
-    const ch = getChannel(session.channel);
-    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
+    const chName = session.channel;
+    const state = await getControlState(env, chName);
+    await setControlState(env, chName, { ...state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
     return json(201, { ok: true, session });
   }
 
@@ -1419,8 +2027,9 @@ async function handleTheater(req, url, env) {
     const body = await readBody(req);
     const session = await updateTheaterSession(env, id, body || {});
     if (!session) return json(404, { error: 'Sesi tidak ditemukan' });
-    const ch = getChannel(session.channel);
-    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
+    const chName = session.channel;
+    const state = await getControlState(env, chName);
+    await setControlState(env, chName, { ...state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
     return json(200, { ok: true, session });
   }
 
@@ -1429,9 +2038,10 @@ async function handleTheater(req, url, env) {
     const id = decodeURIComponent(endMatch[1]);
     const session = await endTheaterSession(env, id);
     if (!session) return json(404, { error: 'Sesi tidak ditemukan' });
-    const ch = getChannel(session.channel);
-    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: 'offline' });
-    ch.commands.push({ id: ++ch.cursor, command: 'reset', payload: { reason: 'session-ended' }, source: 'sarang', ts: Date.now() });
+    const chName = session.channel;
+    const state = await getControlState(env, chName);
+    await setControlState(env, chName, { ...state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: 'offline' });
+    await pushControlCommand(env, chName, 'reset', { reason: 'session-ended' }, 'sarang');
     return json(200, { ok: true, session });
   }
 
@@ -1447,16 +2057,20 @@ async function handleTheater(req, url, env) {
       detail: product.detail || product.description,
       description: product.description,
       category: product.category || product.family,
+      cta: product.cta,
+      variant: product.variant,
+      image: product.image || product.imageUrl || product.modelUrl,
     });
     if (!result) return json(404, { error: 'Sesi tidak ditemukan' });
     const session = result.session;
-    const ch = getChannel(session.channel);
-    ch.commands.push({ id: ++ch.cursor, command: 'product', payload: { name: result.product.name, price: result.product.price, detail: result.product.detail || result.product.description, family: result.product.category, cta: 'QUOTE', sessionId: session.id }, source: 'sarang', ts: Date.now() });
-    applyTheaterState(ch, { ...ch.state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
+    const chName = session.channel;
+    await pushControlCommand(env, chName, 'product', { name: result.product.name, price: result.product.price, detail: result.product.detail || result.product.description, family: result.product.category, cta: 'QUOTE', sessionId: session.id }, 'sarang');
+    const state = await getControlState(env, chName);
+    await setControlState(env, chName, { ...state, liveSessionId: session.id, currentProduct: session.currentProduct, hostStatus: session.hostStatus });
     return json(200, { ok: true, session, product: result.product });
   }
 
   return null;
 }
 
-export { createTheaterSession, getTheaterSession, getCurrentTheaterSession, updateTheaterSession, endTheaterSession, pushTheaterProduct };
+export { createTheaterSession, getTheaterSession, getCurrentTheaterSession, updateTheaterSession, endTheaterSession, pushTheaterProduct, getControlState, setControlState, pushControlCommand, pollControlCommands, currentSession };

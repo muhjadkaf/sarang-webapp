@@ -10,12 +10,14 @@ import '../api/session_store.dart';
 
 /// State global aplikasi: sesi, cermin data, dan sinkron Odoo.
 class AppState extends ChangeNotifier {
-  AppState({SessionStore? store}) : _store = store ?? SessionStore();
+  AppState({SessionStore? store, SarangClient? client})
+      : _store = store ?? SessionStore(),
+        _sarangClient = client ?? SarangClient();
 
   final SessionStore _store;
 
   final LocalApi _api = LocalApi();
-  final SarangClient _sarangClient = SarangClient();
+  final SarangClient _sarangClient;
   SessionStore get store => _store;
 
   SyncedUser? _user;
@@ -61,6 +63,7 @@ class AppState extends ChangeNotifier {
     final token = await _store.loadToken();
     if (token != null) {
       _api.token = token;
+      _sarangClient.setFallbackToken(token);
       try {
         await _refresh(quiet: true);
       } on ApiProblem catch (problem) {
@@ -79,6 +82,7 @@ class AppState extends ChangeNotifier {
   Future<void> login({required String identifier, required String password}) async {
     final result = await _api.login(identifier: identifier, password: password);
     await _store.saveToken(result.token);
+    _sarangClient.setFallbackToken(result.token);
     _user = result.user;
     await _refresh(quiet: true);
     _restartTimer();
@@ -195,6 +199,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _clearSession() async {
     _api.token = null;
+    _sarangClient.forgetToken();
     await _store.clear();
     _user = null;
     _snapshot = null;

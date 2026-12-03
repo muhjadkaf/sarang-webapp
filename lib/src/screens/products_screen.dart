@@ -5,7 +5,10 @@ import '../app.dart';
 import '../widgets/status_views.dart';
 
 class ProductsScreen extends StatefulWidget {
-  const ProductsScreen({super.key});
+  const ProductsScreen({super.key, this.collectionKey = 'produk'});
+
+  /// Koleksi cermin D1 yang dipakai sebagai fallback bila gateway kosong.
+  final String collectionKey;
 
   @override
   State<ProductsScreen> createState() => _ProductsScreenState();
@@ -41,29 +44,81 @@ class _ProductsScreenState extends State<ProductsScreen> {
     });
     try {
       final page = await client.products(
-        query: _searchController.text.trim().isEmpty ? null : _searchController.text.trim(),
+        query: _searchController.text.trim().isEmpty
+            ? null
+            : _searchController.text.trim(),
         limit: 50,
       );
+      final local = page.items.isEmpty
+          ? await _localProducts()
+          : const <Product>[];
       if (!mounted || request != _request) return;
       setState(() {
         _items
           ..clear()
-          ..addAll(page.items);
-        _cursor = page.nextCursor;
+          ..addAll(page.items.isEmpty ? local : page.items);
+        _cursor = page.items.isEmpty ? null : page.nextCursor;
         _loading = false;
+        _error = null;
       });
     } on ApiProblem catch (problem) {
+      final local = await _localProducts();
       if (!mounted || request != _request) return;
       setState(() {
-        _error = problem.message;
+        _items
+          ..clear()
+          ..addAll(local);
+        _cursor = null;
         _loading = false;
+        _error = local.isEmpty ? problem.message : null;
       });
     } catch (error) {
+      final local = await _localProducts();
       if (!mounted || request != _request) return;
       setState(() {
-        _error = 'Gagal memuat produk: $error';
+        _items
+          ..clear()
+          ..addAll(local);
+        _cursor = null;
         _loading = false;
+        _error = local.isEmpty ? 'Gagal memuat produk: $error' : null;
       });
+    }
+  }
+
+  Future<List<Product>> _localProducts() async {
+    try {
+      final records = await AppScope.of(
+        context,
+      ).loadRecords(widget.collectionKey);
+      final query = _searchController.text.trim().toLowerCase();
+      final items = <Product>[];
+      for (var index = 0; index < records.length; index += 1) {
+        final record = records[index];
+        final name = record.title;
+        final description = recordText(record.data, 'description');
+        if (query.isNotEmpty &&
+            !name.toLowerCase().contains(query) &&
+            !description.toLowerCase().contains(query)) {
+          continue;
+        }
+        items.add(
+          Product(
+            id: index + 1,
+            name: name,
+            code: recordText(record.data, 'sku'),
+            price: recordNumber(record.data, 'amount'),
+            currency: 'Rp',
+            category: recordText(record.data, 'category').isEmpty
+                ? 'Katalog'
+                : recordText(record.data, 'category'),
+            description: description.isEmpty ? null : description,
+          ),
+        );
+      }
+      return items;
+    } catch (_) {
+      return const <Product>[];
     }
   }
 
@@ -74,7 +129,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
     setState(() => _loadingMore = true);
     try {
       final page = await client.products(
-        query: _searchController.text.trim().isEmpty ? null : _searchController.text.trim(),
+        query: _searchController.text.trim().isEmpty
+            ? null
+            : _searchController.text.trim(),
         limit: 50,
         cursor: cursor,
       );
@@ -87,7 +144,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal memuat halaman berikutnya: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat halaman berikutnya: $error')),
+      );
     }
   }
 
@@ -125,7 +184,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
     final error = _error;
     if (error != null) return ErrorView(message: error, onRetry: _load);
     if (_items.isEmpty) {
-      return const EmptyView(message: 'Belum ada produk.', icon: Icons.shopping_bag_outlined);
+      return const EmptyView(
+        message: 'Belum ada produk.',
+        icon: Icons.shopping_bag_outlined,
+      );
     }
     return RefreshIndicator(
       onRefresh: () => _load(keepItems: true),
@@ -138,8 +200,14 @@ class _ProductsScreenState extends State<ProductsScreen> {
           if (index >= _items.length) {
             return Center(
               child: _loadingMore
-                  ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator())
-                  : OutlinedButton(onPressed: _loadMore, child: const Text('Muat lagi')),
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: CircularProgressIndicator(),
+                    )
+                  : OutlinedButton(
+                      onPressed: _loadMore,
+                      child: const Text('Muat lagi'),
+                    ),
             );
           }
           final product = _items[index];
@@ -147,15 +215,20 @@ class _ProductsScreenState extends State<ProductsScreen> {
             child: ListTile(
               leading: CircleAvatar(
                 backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                foregroundColor: Theme.of(
+                  context,
+                ).colorScheme.onPrimaryContainer,
                 child: const Icon(Icons.shopping_bag_outlined, size: 20),
               ),
               title: Text(product.name),
-              subtitle: Text([
-                if (product.code != null && product.code!.isNotEmpty) product.code!,
-                if (product.category != null) product.category!,
-                if (product.price != null) _formatPrice(product),
-              ].join(' · ')),
+              subtitle: Text(
+                [
+                  if (product.code != null && product.code!.isNotEmpty)
+                    product.code!,
+                  if (product.category != null) product.category!,
+                  if (product.price != null) _formatPrice(product),
+                ].join(' · '),
+              ),
               trailing: IconButton(
                 tooltip: 'Kirim ke teater live',
                 icon: const Icon(Icons.theater_comedy_outlined),
@@ -170,27 +243,30 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   Future<void> _sendToTheater(Product product) async {
     try {
+      final api = AppScope.of(context).api;
       String? sessionId;
       try {
-        final current = await AppScope.of(context).client.theaterSessionCurrent(channel: 'live');
+        final current = await api.getJson(
+          '/api/theater/sessions/current?channel=live',
+        );
         final raw = current['session'];
         if (raw is Map) sessionId = '${raw['id']}';
       } catch (_) {}
       if (sessionId != null && sessionId.isNotEmpty) {
-        await AppScope.of(context).client.theaterSessionPushProduct(
-          sessionId,
-          product: {
+        await api.postJson('/api/theater/sessions/$sessionId/products', {
+          'product': {
             'id': product.id,
             'name': product.name,
             'price': product.price,
             'description': product.description,
             'category': product.category,
           },
-        );
+        });
       }
-      await AppScope.of(context).client.theaterControlPush(
-        command: 'product',
-        payload: {
+      await api.postJson('/control', {
+        'channel': 'live',
+        'command': 'product',
+        'payload': {
           'name': product.name,
           'price': product.price,
           'detail': product.description,
@@ -198,22 +274,19 @@ class _ProductsScreenState extends State<ProductsScreen> {
           'cta': 'QUOTE',
           if (sessionId != null) 'sessionId': sessionId,
         },
-      );
+        'source': 'sarang',
+      });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('"${product.name}" dikirim ke teater live.')),
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal kirim ke teater: $error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal kirim ke teater: $error')));
     }
   }
 
-  String _formatPrice(Product p) {
-    final price = p.price!;
-    final currency = p.currency ?? '';
-    return '$currency ${price.toStringAsFixed(0)}'.trim();
-  }
+  String _formatPrice(Product p) => recordAmountLabel({'amount': p.price});
 }

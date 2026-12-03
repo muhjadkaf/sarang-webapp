@@ -23,6 +23,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _obscure = true;
   bool _seeded = false;
   AppTheme? _selectedTheme;
+  List<LocalRecord> _accounts = const [];
 
   @override
   void didChangeDependencies() {
@@ -36,6 +37,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _user.text = snapshot.settings.odooUser;
     _autoSync = snapshot.settings.autoSync;
     _selectedTheme = snapshot.settings.theme;
+    _loadAccounts();
+  }
+
+  Future<void> _loadAccounts() async {
+    try {
+      final accounts = await AppScope.of(context).loadRecords('akun');
+      if (!mounted) return;
+      setState(() => _accounts = accounts);
+    } catch (_) {}
   }
 
   @override
@@ -162,6 +172,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_accounts.isNotEmpty) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Akun & peran (${_accounts.length})', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 6),
+                  for (final account in _accounts)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.badge_outlined, size: 20),
+                      title: Text(account.title),
+                      subtitle: Text([
+                        recordText(account.data, 'description'),
+                        statusLabel(recordText(account.data, 'status')),
+                        if (recordText(account.data, 'place').isNotEmpty)
+                          recordText(account.data, 'place'),
+                      ].join(' · ')),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Card(
           child: Column(
             children: [

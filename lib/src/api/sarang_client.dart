@@ -47,6 +47,12 @@ class SarangClient {
     _expiresAt = null;
   }
 
+  /// Pakai token sesi D1 untuk endpoint teater same-origin saat token /v1
+  /// belum tersedia (mode luring / gateway belum terhubung).
+  void setFallbackToken(String? token) {
+    if (!hasToken && token != null && token.isNotEmpty) _token = token;
+  }
+
   /// Terbitkan token dari kredensial portal.
   Future<Session> issueToken({
     required String identifier,
@@ -295,6 +301,9 @@ class SarangClient {
     required Map<String, dynamic> product,
   }) async =>
       await _post('/api/theater/sessions/$id/products', {'product': product});
+
+  Future<Map<String, dynamic>> theaterControlState({String channel = 'live'}) async =>
+      await _get('/control/state', {'channel': channel});
 
   /// Cabut token di server (best-effort).
   Future<void> revoke() async {

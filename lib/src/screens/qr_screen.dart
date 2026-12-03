@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../api/models.dart';
 import '../app.dart';
+import '../format.dart';
 
 class QrScreen extends StatefulWidget {
-  const QrScreen({super.key});
+  const QrScreen({super.key, this.collectionKey = 'qr'});
+
+  final String collectionKey;
 
   @override
   State<QrScreen> createState() => _QrScreenState();
@@ -17,6 +21,21 @@ class _QrScreenState extends State<QrScreen> {
   String? _verifyResult;
   bool _verifying = false;
   String? _error;
+  List<LocalRecord> _records = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecords();
+  }
+
+  Future<void> _loadRecords() async {
+    try {
+      final records = await AppScope.of(context).loadRecords(widget.collectionKey);
+      if (!mounted) return;
+      setState(() => _records = records);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -89,6 +108,38 @@ class _QrScreenState extends State<QrScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_records.isNotEmpty) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_records.length} catatan tersimpan · ${widget.collectionKey}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    for (final record in _records)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.qr_code_2, size: 20),
+                        title: Text(record.title),
+                        subtitle: Text([
+                          if (recordText(record.data, 'description').isNotEmpty)
+                            recordText(record.data, 'description'),
+                          statusLabel(recordText(record.data, 'status')),
+                          if (recordText(record.data, 'place').isNotEmpty)
+                            recordText(record.data, 'place'),
+                        ].join(' · ')),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),

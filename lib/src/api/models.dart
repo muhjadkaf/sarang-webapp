@@ -503,6 +503,8 @@ class Product {
     this.currency,
     this.category,
     this.description,
+    this.imageUrl,
+    this.cta,
     this.active = true,
   });
 
@@ -513,6 +515,8 @@ class Product {
   final String? currency;
   final String? category;
   final String? description;
+  final String? imageUrl;
+  final String? cta;
   final bool active;
 
   factory Product.fromJson(Map<String, dynamic> json) => Product(
@@ -523,6 +527,10 @@ class Product {
         currency: json['currency'] == null ? null : '${json['currency']}',
         category: json['category'] == null ? null : '${json['category']}',
         description: json['description'] == null ? null : '${json['description']}',
+        imageUrl: json['imageUrl'] == null && json['image_url'] == null && json['image'] == null
+            ? null
+            : '${json['imageUrl'] ?? json['image_url'] ?? json['image']}',
+        cta: json['cta'] == null ? null : '${json['cta']}',
         active: json['active'] != false,
       );
 }

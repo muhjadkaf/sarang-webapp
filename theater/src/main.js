@@ -7,6 +7,7 @@ import alkaffThemes from '../data/alkaff/themes.json';
 import { getBrand, resolveBrandId } from './brand.js';
 import { createBus } from './bus.js';
 import { findCoinTier } from './coin-tiers.js';
+import { ANIMATION_PROFILES, findAnimationProfile } from './profiles.js';
 import { matchProducts } from './matcher.js';
 import { completeMix, createStore, getSession, setVariant, submitChat } from './session.js';
 import { normalizeShapeNumber, parseBottleNumber, resolveDye, shapeForNumber } from './bottle-shapes.js';
@@ -15,6 +16,7 @@ import { detectWebGL } from './webgl.js';
 import * as audio from './audio.js';
 import { createWorld } from './world.js';
 import { createTheaterEditor } from './theater-editor.js';
+import { DISPLAY_SETTINGS_KEY, applyDisplaySettings } from './display-settings.js';
 import { PROCESS_STAGES, PROCESS_TOTAL_MS, buildFormula } from './perfume-process.js';
 
 const params = new URLSearchParams(location.search);
@@ -130,11 +132,48 @@ const world = webglOk
 let theaterEditor = null;
 if (webglOk) {
   try {
-    theaterEditor = createTheaterEditor({ world, canvas, apiBase, channel });
+    theaterEditor = createTheaterEditor({ world, canvas, apiBase, channel, bus });
   } catch (e) {
     console.warn('theater editor init failed', e);
   }
 }
+function applyStoredDisplaySettings() {
+  try {
+    const raw = localStorage.getItem(DISPLAY_SETTINGS_KEY);
+    if (raw) applyDisplaySettings(world, JSON.parse(raw));
+  } catch {}
+}
+if (webglOk) {
+  try { applyStoredDisplaySettings(); } catch {}
+  window.addEventListener('storage', (e) => {
+    if (e.key === DISPLAY_SETTINGS_KEY && e.newValue) {
+      try { applyDisplaySettings(world, JSON.parse(e.newValue)); } catch {}
+    }
+  });
+  setInterval(async () => {
+    try {
+      const res = await fetch(`/control/state?channel=${encodeURIComponent(channel)}`);
+      if (!res.ok) return;
+      const payload = await res.json();
+      const state = (payload && (payload.state ?? payload)) || {};
+      if (state.editorSettings) {
+        try { localStorage.setItem(DISPLAY_SETTINGS_KEY, JSON.stringify(state.editorSettings)); } catch {}
+        applyDisplaySettings(world, state.editorSettings);
+      }
+      if (typeof state.profile === 'string' && state.profile && state.profile !== currentProfile) {
+        const profile = findAnimationProfile(state.profile);
+        currentProfile = profile.id;
+        sequence = [...profile.sequence];
+        auto = profile.autoplay;
+        autoIndex = 0;
+        if (profile.scene) world.setScene(profile.scene, currentThemePayload());
+        status.status = profile.scene ?? status.status;
+        status.profile = profile.id;
+      }
+    } catch {}
+  }, 4000);
+}
+
 if (!webglOk) {
   document.body.classList.add('no-webgl');
   const fallback = document.querySelector('#webgl-fallback');
@@ -149,8 +188,11 @@ const bus = createBus({
   source: brand.theaterSource,
 });
 const store = createStore();
+window.applyTheaterProfile = (id) => bus.sendCommand('profile', { profile: id }).catch(() => {});
 
-const SEQUENCE = ['boot', 'scan', 'mix', 'analyze', 'result'];
+const DEFAULT_SEQUENCE = ['boot', 'scan', 'mix', 'analyze', 'result'];
+let sequence = [...DEFAULT_SEQUENCE];
+let currentProfile = 'premium-showcase';
 let auto = true;
 let autoIndex = 0;
 let currentTheme = null;
@@ -183,6 +225,7 @@ function saveLocalQuote(detail) {
 const status = {
   scene: 'boot',
   status: 'idle',
+  profile: 'premium-showcase',
   theme: null,
   cta: null,
   products: 0,
@@ -484,6 +527,18 @@ async function handleCommand(command) {
       status.status = payload.scene ?? 'boot';
       publish();
       break;
+    case 'profile': {
+      const profile = findAnimationProfile(payload.profile ?? payload.id);
+      currentProfile = profile.id;
+      sequence = [...profile.sequence];
+      auto = profile.autoplay;
+      autoIndex = 0;
+      if (profile.scene) world.setScene(profile.scene, currentThemePayload());
+      status.status = profile.scene ?? status.status;
+      status.profile = profile.id;
+      publish();
+      break;
+    }
     case 'engagement': {
       // Sapaan/ajakan koin: identitas penonton di stiker tetap mengikuti payload.
       if (payload.username) {
@@ -1192,7 +1247,7 @@ if (brand.liveQueue) {
 }
 setInterval(() => {
   if (!auto) return;
-  const scene = SEQUENCE[autoIndex % SEQUENCE.length];
+  const scene = sequence[autoIndex % sequence.length];
   world.setScene(scene, currentThemePayload());
   status.status = scene;
   autoIndex += 1;

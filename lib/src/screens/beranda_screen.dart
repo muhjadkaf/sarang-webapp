@@ -151,8 +151,8 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'akun' => const SettingsScreen(),
       'live_console' => const LiveConsoleScreen(),
       'theater_editor' => const TheaterStageScreen(initialMode: 'editor'),
-      'pindai_qr' || 'qr' || 'tracing' => const QrScreen(),
-      'katalog' || 'jastip' => const ProductsScreen(),
+      'pindai_qr' || 'qr' || 'tracing' => QrScreen(collectionKey: menu.key),
+      'katalog' || 'jastip' => ProductsScreen(collectionKey: menu.key),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(

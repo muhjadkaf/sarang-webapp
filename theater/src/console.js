@@ -3,6 +3,7 @@ import './styles.css';
 import { getBrand, resolveBrandId } from './brand.js';
 import { createBus } from './bus.js';
 import { COIN_TIERS } from './coin-tiers.js';
+import { ANIMATION_PROFILES } from './profiles.js';
 import { PROCESS_STAGES } from './perfume-process.js';
 import { initBottleEditor } from './console-bottle-editor.js';
 
@@ -19,7 +20,7 @@ const bus = createBus({
   source: brand.source,
 });
 
-const SCENES = ['boot', 'scan', 'mix', 'analyze', 'result', 'bottle', 'racks', 'process'];
+const SCENES = ['boot', 'scan', 'mix', 'analyze', 'result', 'bottle', 'racks', 'process', 'premium', 'inject', 'shake'];
 const PROMPT_KINDS = {
   'copy-coin-prompt': 'coinPrompt',
   'welcome-viewer': 'welcome',
@@ -87,6 +88,20 @@ function setup() {
     });
     sceneGrid.append(button);
   });
+
+  const profileGrid = document.querySelector('#profile-buttons');
+  if (profileGrid) {
+    ANIMATION_PROFILES.forEach((profile) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = profile.label;
+      button.title = profile.description;
+      button.addEventListener('click', () => {
+        void bus.sendCommand('profile', { profile: profile.id }, brand.source);
+      });
+      profileGrid.append(button);
+    });
+  }
 
   document.querySelector('#chat-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -214,6 +229,7 @@ function renderState(state) {
     if (node) node.textContent = value ?? '—';
   };
   set('scene', state.scene);
+  set('profile', state.profile);
   set('state', state.status);
   set('theme', state.theme);
   set('cta', state.cta ? `DM ${state.cta}` : '—');

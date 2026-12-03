@@ -12,8 +12,8 @@ import '../theme.dart';
 /// `Authorization: Bearer`.
 class LocalApi {
   LocalApi({String baseUrl = '', http.Client? httpClient})
-      : _baseUrl = _normalize(baseUrl),
-        _http = httpClient ?? http.Client();
+    : _baseUrl = _normalize(baseUrl),
+      _http = httpClient ?? http.Client();
 
   final String _baseUrl;
   final http.Client _http;
@@ -22,23 +22,48 @@ class LocalApi {
 
   String get baseUrl => _baseUrl;
 
-  Future<AuthResult> login({required String identifier, required String password}) async {
-    final body = await _send('POST', '/api/auth/login', payload: {
-      'identifier': identifier.trim(),
-      'password': password,
-    }, authenticated: false);
+  Future<AuthResult> login({
+    required String identifier,
+    required String password,
+  }) async {
+    final body = await _send(
+      'POST',
+      '/api/auth/login',
+      payload: {'identifier': identifier.trim(), 'password': password},
+      authenticated: false,
+    );
     final result = AuthResult.fromJson(body);
     if (result.token.isEmpty) {
-      throw const ApiProblem(status: 500, code: 'invalid_response', message: 'Server tidak mengembalikan token.');
+      throw const ApiProblem(
+        status: 500,
+        code: 'invalid_response',
+        message: 'Server tidak mengembalikan token.',
+      );
     }
     token = result.token;
     return result;
   }
 
-  Future<AppSnapshot> snapshot() async => AppSnapshot.fromJson(await _send('GET', '/api/state'));
+  Future<Map<String, dynamic>> getJson(String path) => _send('GET', path);
+
+  Future<Map<String, dynamic>> postJson(
+    String path, [
+    Map<String, dynamic>? payload,
+  ]) => _send('POST', path, payload: payload ?? const <String, dynamic>{});
+
+  Future<Map<String, dynamic>> putJson(
+    String path,
+    Map<String, dynamic> payload,
+  ) => _send('PUT', path, payload: payload);
+
+  Future<AppSnapshot> snapshot() async =>
+      AppSnapshot.fromJson(await _send('GET', '/api/state'));
 
   Future<List<LocalRecord>> records(String collection) async {
-    final body = await _send('GET', '/api/records?collection=${Uri.encodeQueryComponent(collection)}');
+    final body = await _send(
+      'GET',
+      '/api/records?collection=${Uri.encodeQueryComponent(collection)}',
+    );
     final raw = body['items'];
     if (raw is! List) return const [];
     return raw
@@ -52,19 +77,26 @@ class LocalApi {
     required String collection,
     required Map<String, dynamic> data,
   }) async {
-    final body = await _send('POST', '/api/records', payload: {
-      'collection': collection,
-      if (id != null && id.isNotEmpty) 'id': id,
-      'data': data,
-    });
-    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+    final body = await _send(
+      'POST',
+      '/api/records',
+      payload: {
+        'collection': collection,
+        if (id != null && id.isNotEmpty) 'id': id,
+        'data': data,
+      },
+    );
+    return LocalRecord.fromJson(
+      Map<String, dynamic>.from(body['record'] as Map? ?? const {}),
+    );
   }
 
   Future<void> remove(String id) async {
     await _send('DELETE', '/api/records/${Uri.encodeComponent(id)}');
   }
 
-  Future<SyncReport> sync() async => SyncReport.fromJson(await _send('POST', '/api/sync'));
+  Future<SyncReport> sync() async =>
+      SyncReport.fromJson(await _send('POST', '/api/sync'));
 
   Future<SettingsResult> saveSettings({
     required String odooUrl,
@@ -74,14 +106,18 @@ class LocalApi {
     required bool autoSync,
     AppTheme? theme,
   }) async {
-    final body = await _send('PUT', '/api/settings', payload: {
-      'odoo_url': odooUrl,
-      'odoo_db': odooDb,
-      'odoo_user': odooUser,
-      if (password.isNotEmpty) 'odoo_password': password,
-      'auto_sync': autoSync,
-      if (theme != null) 'theme': theme.name,
-    });
+    final body = await _send(
+      'PUT',
+      '/api/settings',
+      payload: {
+        'odoo_url': odooUrl,
+        'odoo_db': odooDb,
+        'odoo_user': odooUser,
+        if (password.isNotEmpty) 'odoo_password': password,
+        'auto_sync': autoSync,
+        if (theme != null) 'theme': theme.name,
+      },
+    );
     return SettingsResult.fromJson(body);
   }
 
@@ -117,9 +153,17 @@ class LocalApi {
       case 'DELETE':
         response = await _http.delete(uri, headers: headers);
       case 'PUT':
-        response = await _http.put(uri, headers: headers, body: jsonEncode(payload ?? const {}));
+        response = await _http.put(
+          uri,
+          headers: headers,
+          body: jsonEncode(payload ?? const {}),
+        );
       default:
-        response = await _http.post(uri, headers: headers, body: jsonEncode(payload ?? const {}));
+        response = await _http.post(
+          uri,
+          headers: headers,
+          body: jsonEncode(payload ?? const {}),
+        );
     }
 
     Map<String, dynamic> body = const {};
@@ -136,7 +180,8 @@ class LocalApi {
     throw ApiProblem(
       status: response.statusCode,
       code: '${body['code'] ?? ''}',
-      message: '${body['detail'] ?? body['title'] ?? 'HTTP ${response.statusCode}'}',
+      message:
+          '${body['detail'] ?? body['title'] ?? 'HTTP ${response.statusCode}'}',
     );
   }
 
@@ -146,5 +191,6 @@ class LocalApi {
     return {'authorization': 'Bearer $value'};
   }
 
-  static String _normalize(String baseUrl) => baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  static String _normalize(String baseUrl) =>
+      baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
 }
