@@ -1,12 +1,26 @@
 /// Galat gateway `/v1` (`application/problem+json`, RFC 9457).
 class ApiProblem implements Exception {
-  const ApiProblem({required this.status, required this.code, required this.message});
+  const ApiProblem({
+    required this.status,
+    required this.code,
+    required this.message,
+    this.title = '',
+    this.type = '',
+  });
 
   final int status;
   final String code;
   final String message;
 
+  /// Judul singkat galat (RFC 9457 `title`).
+  final String title;
+
+  /// URI tipe galat (RFC 9457 `type`).
+  final String type;
+
   bool get isUnauthenticated => status == 401 || status == 403;
+
+  bool get isServerError => status >= 500;
 
   @override
   String toString() => code.isEmpty ? message : '$message ($code)';
@@ -28,6 +42,15 @@ class Session {
   final Worker worker;
   final Colony colony;
   final List<String> roles;
+
+  /// Apakah sesi ini memiliki peran [role].
+  bool hasRole(String role) => roles.contains(role);
+
+  /// Steward atau admin platform: boleh melakukan aksi steward.
+  bool get isSteward => hasRole('steward') || hasRole('admin');
+
+  /// Admin platform.
+  bool get isAdmin => hasRole('admin');
 
   factory Session.fromJson(Map<String, dynamic> json) => Session(
         token: '${json['token'] ?? ''}',

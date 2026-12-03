@@ -218,7 +218,9 @@ class SarangClient {
     throw ApiProblem(
       status: response.statusCode,
       code: '${body['code'] ?? ''}',
-      message: '${body['detail'] ?? body['title'] ?? 'HTTP ${response.statusCode}'}',
+      title: '${body['title'] ?? ''}',
+      type: '${body['type'] ?? ''}',
+      message: '${body['detail'] ?? body['title'] ?? body['message'] ?? 'HTTP ${response.statusCode}'}',
     );
   }
 

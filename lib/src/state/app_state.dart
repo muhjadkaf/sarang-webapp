@@ -22,6 +22,12 @@ class AppState extends ChangeNotifier {
 
   bool get signedIn => _session != null;
 
+  /// Apakah sesi aktif memiliki peran steward/admin platform.
+  bool get isSteward => _session?.isSteward ?? false;
+
+  /// Apakah sesi aktif adalah admin platform.
+  bool get isAdmin => _session?.isAdmin ?? false;
+
   /// Muat base URL dan sesi tersimpan sebelum layar pertama tampil.
   Future<void> bootstrap() async {
     final baseUrl = await _store.loadBaseUrl();
