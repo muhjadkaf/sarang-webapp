@@ -13,6 +13,12 @@
  */
 const DEFAULT_API_ORIGIN = 'https://namlah.lokal.or.id';
 
+function isDemoMode(env) {
+  return env?.DEMO_MODE === 'true' ||
+    env?.SARANG_DEMO_MODE === 'true' ||
+    env?.MOCK_V1_ENABLED === 'true';
+}
+
 const PROXY_PATHS = ['/v1', '/web', '/scentmod', '/scent', '/alkaff', '/websocket', '/.well-known'];
 
 function isProxyPath(pathname) {
@@ -302,7 +308,7 @@ export default {
 
     const isV1 = url.pathname === '/v1' || url.pathname.startsWith('/v1/');
     const authHeader = request.headers.get('authorization') || '';
-    if (isV1 && authHeader.includes('mock-token')) {
+    if (isV1 && authHeader.includes('mock-token') && isDemoMode(env)) {
       const mockRes = await handleMockV1(request, url);
       if (mockRes) return mockRes;
     }
@@ -340,9 +346,9 @@ export default {
     let useMockFallback = false;
     try {
       upstream = await fetch(target, init);
-      if (isAuthEndpoint && upstream.status >= 500) useMockFallback = true;
+      if (isAuthEndpoint && upstream.status >= 500 && isDemoMode(env)) useMockFallback = true;
     } catch (error) {
-      if (isAuthEndpoint) useMockFallback = true;
+      if (isAuthEndpoint && isDemoMode(env)) useMockFallback = true;
       else {
         return new Response(
           JSON.stringify({ ok: false, code: 'upstream_unreachable', detail: `${error}` }),

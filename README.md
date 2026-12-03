@@ -125,9 +125,14 @@ Endpoint teater live (`/control/*`, `/api/gift-queue`, `/api/coin-drive`,
 
 ### Mode demo pada deploy
 
-Jika backend `SARANG_API_ORIGIN` mengembalikan 5xx atau tidak terjangkau, `worker.js`
-mengembalikan sesi demo (`mock-token`) dan data demo agar aplikasi tetap bisa masuk.
-Mode ini hanya fallback; data nyata tetap memerlukan backend Odoo yang sehat.
+Fallback demo (`mock-token`) **tidak aktif secara otomatis**. Aktifkan secara eksplisit
+melalui environment variable `DEMO_MODE=true` (alternatif: `SARANG_DEMO_MODE=true`
+atau `MOCK_V1_ENABLED=true`). Jika variabel ini tidak diset, Worker meneruskan
+error 5xx/502 dari backend `SARANG_API_ORIGIN` tanpa menggantinya dengan data demo.
+
+Saat mode demo aktif dan backend tidak tersedia, `worker.js` mengembalikan sesi
+demo (`mock-token`) dan data demo agar aplikasi tetap bisa masuk. Mode ini hanya
+fallback; data nyata tetap memerlukan backend Odoo yang sehat.
 
 ## Batasan saat ini
 
