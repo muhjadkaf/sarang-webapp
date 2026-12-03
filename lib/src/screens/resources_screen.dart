@@ -17,10 +17,6 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
     (value: '', label: 'Semua'),
     (value: 'commodity', label: 'Komoditas'),
     (value: 'facility', label: 'Fasilitas'),
-    (value: 'bottle', label: 'Botol'),
-    (value: 'cap', label: 'Tutup'),
-    (value: 'liquid', label: 'Parfum cair'),
-    (value: 'sticker', label: 'Stiker'),
   ];
 
   final List<Resource> _items = [];
