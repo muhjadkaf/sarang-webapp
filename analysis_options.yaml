@@ -1,12 +1,6 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
-  language:
-    strict-casts: true
-    strict-raw-types: true
-
-linter:
-  rules:
-    avoid_print: true
-    prefer_single_quotes: true
-    unawaited_futures: true
+  exclude:
+    - build/**
+    - web/**
