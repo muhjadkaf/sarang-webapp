@@ -101,7 +101,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       case AppTheme.dopamine:
         return Icons.psychology;
       case AppTheme.memphis:
-        return Icons.format_color_ellipsis;
+        return Icons.palette;
     }
   }
 
@@ -182,7 +182,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(snapshot.settings.connected ? Icons.sync : Icons.sync_problem, color: scheme.primary),
                 title: const Text('Sinkron Odoo'),
                 subtitle: Text(
-                  '${snapshot.sync.message.isEmpty ? 'Belum pernah sinkron.' : snapshot.sync.message}\\n'\n                  'Terakhir: ${formatDate(snapshot.sync.lastAt)}',
+                  '${snapshot.sync.message.isEmpty ? 'Belum pernah sinkron.' : snapshot.sync.message}\n'
+                  'Terakhir: ${formatDate(snapshot.sync.lastAt)}',
                 ),
                 isThreeLine: true,
               ),
@@ -301,7 +302,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(Icons.info_outline),
                 title: Text('Cara kerja cermin'),
                 subtitle: Text(
-                  'Data ditulis lebih dulu ke database situs (D1) sehingga aplikasi tetap hidup saat server Odoo mati. '\n'                    'Saat Odoo hidup, antrean dikirim lewat JSON-RPC dan perubahan Odoo ditarik kembali.',
+                  'Data ditulis lebih dulu ke database situs (D1) sehingga aplikasi tetap hidup saat server Odoo mati.\nSaat Odoo hidup, antrean dikirim lewat JSON-RPC dan perubahan Odoo ditarik kembali.',
                 ),
               ),
               const Divider(height: 1),
@@ -326,13 +327,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: AppTheme.values.map((theme) => ChoiceChip(
-                    label: Text(theme.toString().split('.').last.capitalize()),
+                    label: Text(theme.toString().split('.').last.capitalize),
                     selected: _selectedTheme == theme,
                     onSelected: (_) {
                   setState(() => _selectedTheme = theme);
                   AppScope.of(context).theme = theme;
                 },
-                    avatar: _getThemeIcon(theme),
+                    avatar: Icon(_getThemeIcon(theme)),
                     labelPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   )).toList(),
                 ),

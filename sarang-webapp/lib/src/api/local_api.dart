@@ -71,6 +71,7 @@ class LocalApi {
     required String odooUser,
     String password = '',
     required bool autoSync,
+    Object? theme,
   }) async {
     final body = await _send('PUT', '/api/settings', payload: {
       'odoo_url': odooUrl,
@@ -78,6 +79,7 @@ class LocalApi {
       'odoo_user': odooUser,
       if (password.isNotEmpty) 'odoo_password': password,
       'auto_sync': autoSync,
+      if (theme != null) 'theme': theme is String ? theme : theme.toString().split('.').last,
     });
     return SettingsResult.fromJson(body);
   }

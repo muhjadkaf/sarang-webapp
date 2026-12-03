@@ -1,3 +1,5 @@
+import '../theme.dart';
+
 /// Galat API (`application/problem+json`, RFC 9457).
 class ApiProblem implements Exception {
   const ApiProblem({required this.status, required this.code, required this.message});
@@ -158,7 +160,14 @@ class SettingsInfo {
     autoSync: json['auto_sync'] == true,
     hasPassword: json['has_password'] == true,
     connected: json['connected'] == true,
-    theme: json['theme'] != null ? AppTheme.values.firstWhere((t) => t.toString().split('.').last == json['theme'], orElse: () => null) : null,
+    theme: () {
+      final raw = json['theme'];
+      if (raw is! String) return null;
+      for (final t in AppTheme.values) {
+        if (t.name == raw) return t;
+      }
+      return null;
+    }(),
   );
 }
 

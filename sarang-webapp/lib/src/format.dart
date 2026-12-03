@@ -47,5 +47,5 @@ String roleLabel(String role) => switch (role) {
     };
 
 extension StringExtension on String {
-  String capitalize => this[0].toUpperCase() + substring(1).toLowerCase();
+  String get capitalize => this[0].toUpperCase() + substring(1).toLowerCase();
 }

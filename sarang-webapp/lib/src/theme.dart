@@ -6,7 +6,7 @@ const Color sarangSeed = Color(0xFF6B4328);
 const Color sarangGold = Color(0xFFC9A227);
 
 // Warna spesifik per tema
-final Map<AppTheme, ColorScheme> _themeSchemes(Brightness brightness) {
+Map<AppTheme, ColorScheme> _themeSchemes(Brightness brightness) {
   final seed = sarangSeed;
   return {
     AppTheme.neoBrutalism: ColorScheme.fromSeed(
