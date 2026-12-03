@@ -65,6 +65,11 @@ ikon di-tree-shake, dan tanpa aset/font kustom sehingga bundel tetap kecil.
 sisi server. Browser tetap same-origin, jadi tidak ada preflight CORS, dan cookie
 sesi Odoo (`Set-Cookie`) dirapikan agar berlaku di domain situs.
 
+Ikon PWA (`web/favicon.png`, `web/icons/*.png`) adalah aset biner bawaan Flutter;
+berkas di `build/web` sudah memuatnya, sedangkan di repo ini yang disimpan hanya
+`index.html` dan `manifest.json`. Bila membangun ulang dari nol, buat ikon dengan
+`flutter create --platforms=web .` atau salin dari build terakhir.
+
 1. `flutter build web --release`
 2. Hapus artefak yang tidak boleh diunggah: `find build/web -name '*.map' -delete` dan `rm -f build/web/.last_build_id`
 3. Deploy memakai `sites_manifest.json` (environment **preview** lebih dulu)
