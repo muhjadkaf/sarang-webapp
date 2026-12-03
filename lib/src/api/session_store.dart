@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
@@ -8,6 +9,7 @@ import 'models.dart';
 class SessionStore {
   static const _sessionKey = 'sarang.session.v1';
   static const _baseUrlKey = 'sarang.baseUrl.v1';
+  static const _themeModeKey = 'sarang.themeMode.v1';
 
   Future<String> loadBaseUrl() async {
     final prefs = await SharedPreferences.getInstance();
@@ -45,5 +47,25 @@ class SessionStore {
   Future<void> clear() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
+  }
+
+  /// Muat preferensi tema yang tersimpan (default: ikuti sistem).
+  Future<ThemeMode> loadThemeMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_themeModeKey);
+    return ThemeMode.values.firstWhere(
+      (mode) => mode.name == raw,
+      orElse: () => ThemeMode.system,
+    );
+  }
+
+  /// Simpan preferensi tema. `system` menghapus nilai tersimpan.
+  Future<void> saveThemeMode(ThemeMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mode == ThemeMode.system) {
+      await prefs.remove(_themeModeKey);
+    } else {
+      await prefs.setString(_themeModeKey, mode.name);
+    }
   }
 }

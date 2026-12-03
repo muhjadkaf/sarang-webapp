@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../api/sarang_client.dart';
@@ -13,6 +13,7 @@ class AppState extends ChangeNotifier {
   SarangClient _client = SarangClient();
   Session? _session;
   bool _restoring = true;
+  ThemeMode _themeMode = ThemeMode.system;
 
   SarangClient get client => _client;
 
@@ -21,6 +22,8 @@ class AppState extends ChangeNotifier {
   bool get restoring => _restoring;
 
   bool get signedIn => _session != null;
+
+  ThemeMode get themeMode => _themeMode;
 
   /// Muat base URL dan sesi tersimpan sebelum layar pertama tampil.
   Future<void> bootstrap() async {
@@ -31,6 +34,13 @@ class AppState extends ChangeNotifier {
       _client.adopt(saved);
       _session = saved;
     }
+    const devAutoLogin = bool.fromEnvironment('DEV_AUTO_LOGIN');
+    if (devAutoLogin && _session == null) {
+      try {
+        await login(identifier: 'user', password: 'pass', baseUrl: baseUrl);
+      } catch (_) {}
+    }
+    _themeMode = await _store.loadThemeMode();
     _restoring = false;
     notifyListeners();
   }
@@ -59,6 +69,19 @@ class AppState extends ChangeNotifier {
       await _store.clear();
       notifyListeners();
     }
+  }
+
+  /// Ubah preferensi tema dan simpan ke perangkat.
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    await _store.saveThemeMode(mode);
+    notifyListeners();
+  }
+
+  /// Tukar antara tema terang dan gelap.
+  Future<void> toggleTheme() async {
+    await setThemeMode(_themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
   }
 
   @override

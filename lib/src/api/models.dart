@@ -205,5 +205,58 @@ class Page<T> {
   bool get hasMore => (nextCursor ?? '').isNotEmpty;
 }
 
+/// Produk dari katalog Odoo (`/v1/products`).
+class Product {
+  const Product({
+    required this.id,
+    required this.name,
+    this.code,
+    this.price,
+    this.currency,
+    this.category,
+    this.description,
+    this.active = true,
+  });
+
+  final int id;
+  final String name;
+  final String? code;
+  final double? price;
+  final String? currency;
+  final String? category;
+  final String? description;
+  final bool active;
+
+  factory Product.fromJson(Map<String, dynamic> json) => Product(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: '${json['name'] ?? ''}',
+        code: json['code'] == null ? null : '${json['code']}',
+        price: (json['price'] as num?)?.toDouble(),
+        currency: json['currency'] == null ? null : '${json['currency']}',
+        category: json['category'] == null ? null : '${json['category']}',
+        description: json['description'] == null ? null : '${json['description']}',
+        active: json['active'] != false,
+      );
+}
+
+/// Teater dari `/v1/theaters`.
+class Theater {
+  const Theater({
+    required this.name,
+    required this.slug,
+    this.actions = const [],
+  });
+
+  final String name;
+  final String slug;
+  final List<String> actions;
+
+  factory Theater.fromJson(Map<String, dynamic> json) => Theater(
+        name: '${json['name'] ?? json['slug'] ?? ''}',
+        slug: '${json['slug'] ?? ''}',
+        actions: (json['actions'] as List? ?? const []).map((a) => '$a').toList(),
+      );
+}
+
 Map<String, dynamic> _map(Object? value) =>
     value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};

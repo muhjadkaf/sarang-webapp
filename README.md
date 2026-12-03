@@ -84,6 +84,51 @@ berkas di `build/web` sudah memuatnya, sedangkan di repo ini yang disimpan hanya
 - Request API memakai path relatif sehingga tidak ada konfigurasi host di bundel.
 - Paginasi memakai `cursor` server, bukan offset, agar tetap benar saat data berubah.
 
+## Teater 3D (editor + live console)
+
+Sumber teater ada di folder `theater/` (Vite + Three.js). Hasil build disalin ke
+`web/theater` dan `build/web/theater` agar ikut build Flutter web dan dilayani
+same-origin oleh Worker.
+
+Rebuild teater:
+
+```bash
+cd theater
+npm install
+npm run build
+rm -rf ../web/theater ../build/web/theater
+cp -r dist ../web/theater
+cp -r dist ../build/web/theater
+```
+
+Endpoint teater live (`/control/*`, `/api/gift-queue`, `/api/coin-drive`,
+`/api/live-events`, `/api/live/status`, `/api/health`) ditangani in-memory oleh
+`worker.js`, tanpa backend Node terpisah.
+
+## Peta fitur dan lokasi berkas
+
+| Fitur | Berkas utama | Keterangan |
+| --- | --- | --- |
+| Masuk & sesi `/v1` | `lib/src/screens/login_screen.dart`, `lib/src/state/app_state.dart`, `lib/src/api/sarang_client.dart` | Token perangkat, refresh, base URL gateway |
+| Misi, sumber daya, event | `lib/src/screens/home_shell.dart` + layar terkait | Membaca `/v1/missions`, `/v1/resources`, `/v1/events` |
+| Produk → teater | `lib/src/screens/products_screen.dart` | Tombol kirim produk sebagai command `product` ke `/control` |
+| Katalog/mock produk | `mock-gateway.js` | Produk demo untuk pengembangan lokal |
+| Live console host | `lib/src/screens/live_console_screen.dart` | Monitoring state, antrian gift, coin drive, polling event |
+| Simulasi TikTok LIVE (mock) | `worker.js` (`/api/live/simulate`, `/api/live-events`) | Menghasilkan event komentar/gift/join dan mendorong command teater |
+| Teater 3D terintegrasi | `lib/src/screens/theater_stage_screen.dart`, `lib/src/screens/theaters_screen.dart` | Iframe same-origin ke `/theater/`, `/theater/?controls=1`, `/theater/console.html` dengan mode Teater/Editor/Console |
+| Detail teater & adegan | `lib/src/screens/theater_detail_screen.dart` | Baca detail dan scene dari `/v1/theaters` |
+| QR | `lib/src/screens/qr_screen.dart` | Generate/verifikasi QR via `/v1/qr/*` |
+| Pengaturan/tema | `lib/src/screens/settings_screen.dart`, `lib/src/app.dart` | Tema terang/gelap dan preferensi |
+| Proxy & teater live in-memory | `worker.js` | Menyajikan aset, proxy `/v1`, endpoint live teater, fallback demo |
+| Deploy Freebuff Sites | `sites_manifest.json`, `worker.js` | Manifest Worker + aset `build/web` |
+| Dev lokal | `dev-server.js`, `mock-gateway.js` | Server pengembangan port 3000 dan gateway mock port 8123 |
+
+### Mode demo pada deploy
+
+Jika backend `SARANG_API_ORIGIN` mengembalikan 5xx atau tidak terjangkau, `worker.js`
+mengembalikan sesi demo (`mock-token`) dan data demo agar aplikasi tetap bisa masuk.
+Mode ini hanya fallback; data nyata tetap memerlukan backend Odoo yang sehat.
+
 ## Batasan saat ini
 
 - Baca-saja: belum ada pembuatan misi/transisi/konfirmasi dari UI.

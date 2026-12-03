@@ -36,6 +36,7 @@ class _SarangWebAppState extends State<SarangWebApp> {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
+        themeMode: _state.themeMode,
         home: AnimatedBuilder(
           animation: _state,
           builder: (context, _) {
