@@ -2,29 +2,994 @@
  * Sarang Semut Webapp — Worker Freebuff Sites.
  *
  * Tugas:
- *  1. Menyajikan build Flutter web (`build/web`) sebagai aset statis, termasuk
- *     teater 3D same-origin di `/theater/`.
- *  2. Meneruskan panggilan API (`/v1`, `/api` non-teater, `/web`, `/scentmod`,
- *     `/scent`, `/alkaff`, `/websocket`) ke backend Sarang Semut/Odoo.
- *  3. Menyediakan endpoint teater live (`/control/*`, `/api/gift-queue`,
- *     `/api/coin-drive`, `/api/health` teater) secara in-memory di Worker,
- *     sehingga tidak memerlukan backend Node teater terpisah. State bersifat
- *     per-isolate (cukup untuk demo/smoke test; produksi sebaiknya D1).
+ *  1. Menyajikan build Flutter web (`build/web`) sebagai aset statis.
+ *  2. Menyimpan cermin data aplikasi di D1 (`env.DB`) supaya webapp tetap
+ *     hidup dan bisa dipakai saat server Odoo (komputer pemilik) mati.
+ *  3. Menyinkronkan cermin itu ke Odoo lewat JSON-RPC `/web/dataset/call_kw`
+ *     dari sisi server (tanpa CORS) memakai lampiran `ir.attachment`
+ *     (`sarang/<koleksi>/<uuid>.json`), jadi database Odoo yang masih kosong
+ *     (modul bawaan saja) tidak butuh addon khusus.
+ *  4. Meneruskan `/v1`, `/web`, `/scentmod`, `/scent`, `/alkaff`, `/websocket`,
+ *     `/.well-known` ke backend lama bila perlu (cookie Odoo dirapikan).
+ *
+ * Konfigurasi Odoo disimpan di tabel `settings` dan bisa diubah dari layar
+ * Akun aplikasi. URL gagal dihubungi tidak pernah menghapus data lokal.
  */
-const DEFAULT_API_ORIGIN = 'https://namlah.lokal.or.id';
+const DEFAULT_ODOO_URL = 'https://namlah.lokal.or.id';
+const SYNC_ATTACHMENT_PREFIX = 'sarang/';
+const SYNC_WATERMARK_START = '1970-01-01 00:00:00';
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const MAX_PAYLOAD_BYTES = 48 * 1024;
 
-function isDemoMode(env) {
-  return env?.DEMO_MODE === 'true' ||
-    env?.SARANG_DEMO_MODE === 'true' ||
-    env?.MOCK_V1_ENABLED === 'true';
+const PROXY_PATHS = ['/v1', '/api/legacy', '/web', '/scentmod', '/scent', '/alkaff', '/websocket', '/.well-known'];
+
+/** Katalog menu — sama dengan menu Beranda Namlah (label, kategori, peran). */
+const MENUS = [
+  { key: 'katalog', label: 'Katalog Koloni', subtitle: 'Produk & jasa', category: 'Niaga', icon: 'storefront', roles: [], dedicated: '' },
+  { key: 'jastip', label: 'Katalog Jastip', subtitle: 'Produk toko luar via jastip', category: 'Niaga', icon: 'shopping_bag', roles: [], dedicated: '' },
+  { key: 'komunitas', label: 'Komunitas', subtitle: 'Kabar, Forum & Chat', category: 'Komunitas', icon: 'groups', roles: [], dedicated: '' },
+  { key: 'aktivitas', label: 'Aktivitas', subtitle: 'Kanban tugas & template SOP', category: 'Koloni', icon: 'view_kanban', roles: [], dedicated: 'aktivitas' },
+  { key: 'peta', label: 'Peta Koloni', subtitle: 'Lihat wilayah & rute', category: 'Koloni', icon: 'map', roles: [], dedicated: 'peta' },
+  { key: 'validasi', label: 'Validasi Produk', subtitle: 'Antrean submission', category: 'Kurasi', icon: 'fact_check', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'misi', label: 'Misi Namlah', subtitle: 'Penugasan berbasis role', category: 'Koloni', icon: 'flag', roles: [], dedicated: '' },
+  { key: 'kurasi', label: 'Kurasi Katalog', subtitle: 'Pindah produk antar katalog', category: 'Kurasi', icon: 'swap_horiz', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'kasir', label: 'Kasir', subtitle: 'Jualan agen & koloni', category: 'Niaga', icon: 'point_of_sale', roles: [], dedicated: 'kasir' },
+  { key: 'paket', label: 'Paket', subtitle: 'Antaran kurir koloni', category: 'Niaga', icon: 'local_shipping', roles: [], dedicated: '' },
+  { key: 'survey', label: 'Survey', subtitle: 'Survey produk UMKM', category: 'Komunitas', icon: 'assignment', roles: ['surveyor'], dedicated: '' },
+  { key: 'toko', label: 'Toko', subtitle: 'UMKM koloni · daftar & kelola', category: 'Niaga', icon: 'storefront', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'transportasi', label: 'Transportasi', subtitle: 'Angkot & DAMRI Jember', category: 'Niaga', icon: 'directions_bus', roles: [], dedicated: '' },
+  { key: 'ojek', label: 'Ojek', subtitle: 'Ojek koloni di peta', category: 'Niaga', icon: 'two_wheeler', roles: [], dedicated: '' },
+  { key: 'peta_trip', label: 'Peta Trip', subtitle: 'Posisi task & driver realtime', category: 'Niaga', icon: 'route', roles: [], dedicated: '' },
+  { key: 'ewallet', label: 'E-Wallet', subtitle: 'Saldo & top-up', category: 'Niaga', icon: 'account_balance_wallet', roles: [], dedicated: '' },
+  { key: 'barang_bekas', label: 'Barang Bekas', subtitle: 'Jual / gratis barang bekas', category: 'Niaga', icon: 'recycling', roles: [], dedicated: '' },
+  { key: 'tiket_kereta', label: 'Tiket Kereta', subtitle: 'Rute & estimasi harga', category: 'Niaga', icon: 'confirmation_number', roles: [], dedicated: '' },
+  { key: 'wa_log', label: 'Log WhatsApp', subtitle: 'Riwayat WA', category: 'Kurasi', icon: 'chat', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'authenticator', label: 'Authenticator', subtitle: 'Kunci 2FA akun Ratu/Admin', category: 'Kurasi', icon: 'enhanced_encryption', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'jejaring', label: 'Jejaring Koloni', subtitle: 'Aliansi antar koloni', category: 'Koloni', icon: 'hub', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'koloni', label: 'Koloni', subtitle: 'Kelola semua koloni & anggota', category: 'Koloni', icon: 'hive', roles: ['admin'], dedicated: '' },
+  { key: 'pindai_qr', label: 'Pindai QR', subtitle: 'Pindai & cek QR Namlah', category: 'Koloni', icon: 'qr_code_scanner', roles: [], dedicated: '' },
+  { key: 'qr', label: 'QR Namlah', subtitle: 'Stiker & export QR', category: 'Koloni', icon: 'qr_code_2', roles: ['admin'], dedicated: '' },
+  { key: 'tracing', label: 'Tracing Namlah', subtitle: 'Serial produk & kepemilikan', category: 'Koloni', icon: 'qr_code_scanner', roles: [], dedicated: '' },
+  { key: 'membership', label: 'Membership', subtitle: 'Semut terdaftar', category: 'Koloni', icon: 'group_add', roles: [], dedicated: '' },
+  { key: 'pustaka', label: 'Pustaka', subtitle: 'Katalog ebook & progres baca', category: 'Komunitas', icon: 'menu_book', roles: [], dedicated: '' },
+  { key: 'cctv', label: 'CCTV Kios', subtitle: 'Pantau kamera kios koloni', category: 'Koloni', icon: 'videocam', roles: ['ratu', 'admin'], dedicated: '' },
+  { key: 'live_console', label: 'Live Console', subtitle: 'Kontrol theater LOKAL & ALKAFF', category: 'Kurasi', icon: 'movie_filter', roles: [], dedicated: '' },
+  { key: 'theater_editor', label: 'Theater Editor', subtitle: 'Editor Scentmod / Theater (admin)', category: 'Kurasi', icon: 'view_in_ar', roles: ['admin'], dedicated: '' },
+  { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
+];
+
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk']);
+
+function menusForRole(role) {
+  return MENUS.filter((menu) => {
+    if (role === 'admin') return true;
+    if (!menu.roles.length) return true;
+    return menu.roles.includes(role);
+  });
 }
 
-const PROXY_PATHS = ['/v1', '/web', '/scentmod', '/scent', '/alkaff', '/websocket', '/.well-known'];
+// ---------------------------------------------------------------------------
+// Utilitas HTTP
+// ---------------------------------------------------------------------------
+
+function jsonBody(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+function problem(status, code, detail) {
+  return new Response(JSON.stringify({ status, code, detail }), {
+    status,
+    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+function normalizeOrigin(raw) {
+  return String(raw || '').trim().replace(/\/+$/, '');
+}
 
 function isProxyPath(pathname) {
   return PROXY_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
+/** Cookie Odoo sering membawa Domain=lokal.or.id; buang agar berlaku di host situs. */
+function rewriteSetCookie(headers) {
+  const cookies = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  if (!cookies.length) return;
+  headers.delete('set-cookie');
+  for (const raw of cookies) {
+    const kept = raw
+      .split(';')
+      .map((part) => part.trim())
+      .filter((part) => part && !/^domain=/i.test(part));
+    headers.append('set-cookie', kept.join('; '));
+  }
+}
+
+function base64EncodeText(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 1) binary += String.fromCharCode(bytes[index]);
+  return btoa(binary);
+}
+
+function base64DecodeText(data) {
+  const binary = atob(String(data || '').replace(/\s+/g, ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new TextDecoder().decode(bytes);
+}
+
+function attachmentName(collection, recordId) {
+  return `${SYNC_ATTACHMENT_PREFIX}${collection}/${recordId}.json`;
+}
+
+const ATTACHMENT_NAME = /^sarang\/([a-z0-9_]+)\/([0-9a-f-]{36})\.json$/;
+
+function randomToken() {
+  const random = new Uint8Array(24);
+  crypto.getRandomValues(random);
+  return [...random].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function pbkdf2(password, salt) {
+  const encoder = new TextEncoder();
+  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: encoder.encode(salt), iterations: 60000, hash: 'SHA-256' },
+    material,
+    256,
+  );
+  return [...new Uint8Array(bits)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function sameText(left, right) {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let index = 0; index < left.length; index += 1) diff |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return diff === 0;
+}
+
+// ---------------------------------------------------------------------------
+// Skema D1
+// ---------------------------------------------------------------------------
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS settings (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+     token TEXT PRIMARY KEY,
+     login TEXT NOT NULL,
+     name TEXT NOT NULL,
+     role TEXT NOT NULL,
+     expires_at INTEGER NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS records (
+     id TEXT PRIMARY KEY,
+     collection TEXT NOT NULL,
+     odoo_id INTEGER,
+     data TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     dirty INTEGER NOT NULL DEFAULT 1,
+     deleted INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS records_collection_idx ON records (collection, deleted, updated_at)`,
+  `CREATE TABLE IF NOT EXISTS outbox (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     record_id TEXT NOT NULL,
+     collection TEXT NOT NULL,
+     op TEXT NOT NULL,
+     odoo_id INTEGER,
+     status TEXT NOT NULL DEFAULT 'pending',
+     attempts INTEGER NOT NULL DEFAULT 0,
+     last_error TEXT,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS outbox_status_idx ON outbox (status, id)`,
+];
+
+let schemaPromise = null;
+
+function ensureSchema(env) {
+  if (!env.DB) return Promise.reject(new Error('Binding D1 `DB` belum terpasang.'));
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+      const defaults = {
+        'odoo.url': env.SARANG_ODOO_URL || '',
+        'odoo.db': '',
+        'odoo.user': 'admin',
+        'odoo.password': 'admin',
+        'odoo.session': '',
+        'odoo.connected': '0',
+        'sync.auto': '1',
+        'sync.last_at': '0',
+        'sync.last_status': 'belum',
+        'sync.last_message': 'Belum pernah sinkron.',
+        'sync.watermark': SYNC_WATERMARK_START,
+        'sync.running': '0',
+      };
+      await env.DB.batch(
+        Object.entries(defaults).map(([key, value]) =>
+          env.DB.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(key, String(value)),
+        ),
+      );
+      const salt = await env.DB.prepare("SELECT value FROM settings WHERE key = 'auth.salt'").first();
+      if (!salt) {
+        const value = randomToken();
+        const hash = await pbkdf2('admin', value);
+        await env.DB.batch([
+          env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.login', 'admin')"),
+          env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.salt', ?)").bind(value),
+          env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
+        ]);
+      }
+    })().catch((error) => {
+      schemaPromise = null;
+      throw error;
+    });
+  }
+  return schemaPromise;
+}
+
+async function loadSettings(env) {
+  const result = await env.DB.prepare('SELECT key, value FROM settings').all();
+  const settings = {};
+  for (const row of result.results || []) settings[row.key] = row.value;
+  return settings;
+}
+
+function setSetting(env, key, value) {
+  return env.DB.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  )
+    .bind(key, String(value))
+    .run();
+}
+
+async function currentSession(request, env) {
+  const header = request.headers.get('authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  if (!match) return null;
+  const row = await env.DB.prepare('SELECT * FROM sessions WHERE token = ?').bind(match[1].trim()).first();
+  if (!row) return null;
+  if (Number(row.expires_at) < Date.now()) {
+    await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(row.token).run();
+    return null;
+  }
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Klien Odoo JSON-RPC (sisi server; tidak ada CORS)
+// ---------------------------------------------------------------------------
+
+async function fetchWithTimeout(url, init, timeoutMs = 15000) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+async function odooListDatabases(origin) {
+  try {
+    const response = await fetchWithTimeout(
+      `${origin}/web/database/list`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: {} }),
+      },
+      10000,
+    );
+    const payload = JSON.parse(await response.text());
+    const list = payload?.result;
+    if (Array.isArray(list)) return { ok: true, databases: list.map(String) };
+    return { ok: false, message: payload?.error?.data?.message || 'Daftar database Odoo tidak tersedia.' };
+  } catch (error) {
+    return { ok: false, message: String(error) };
+  }
+}
+
+async function odooLogin(env, settings) {
+  const origin = normalizeOrigin(settings['odoo.url']);
+  if (!origin) return { ok: false, message: 'URL Odoo belum diisi di layar Akun.' };
+
+  // `Session.authenticate` Odoo mewajibkan nama database. Bila belum diisi,
+  // coba temukan otomatis (aman untuk Odoo yang hanya punya satu database).
+  let database = settings['odoo.db'] || '';
+  if (!database) {
+    const discovery = await odooListDatabases(origin);
+    if (discovery.ok && discovery.databases.length === 1) {
+      database = discovery.databases[0];
+      await setSetting(env, 'odoo.db', database);
+      settings['odoo.db'] = database;
+    } else if (discovery.ok && discovery.databases.length === 0) {
+      return { ok: false, message: 'Odoo tidak memiliki database. Buat database baru dulu.' };
+    } else if (discovery.ok) {
+      return {
+        ok: false,
+        message: `Odoo memiliki ${discovery.databases.length} database; isi nama database di layar Akun.`,
+      };
+    }
+  }
+
+  const params = {
+    login: settings['odoo.user'] || 'admin',
+    password: settings['odoo.password'] || '',
+  };
+  if (database) params.db = database;
+
+  let response;
+  try {
+    response = await fetchWithTimeout(`${origin}/web/session/authenticate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params }),
+    });
+  } catch (error) {
+    return { ok: false, message: `Odoo tidak bisa dihubungi: ${error}` };
+  }
+
+  const text = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    return { ok: false, message: `Odoo menjawab bukan JSON (HTTP ${response.status}).` };
+  }
+  if (payload.error) {
+    const detail = payload.error?.data?.message || payload.error?.message || 'Odoo menolak login.';
+    const firstLine = String(detail).split('\n')[0];
+    if (!database && /required positional argument: 'db'|database.*not.*(found|exist)/i.test(firstLine)) {
+      return {
+        ok: false,
+        message: 'Nama database Odoo wajib diisi di layar Akun (Odoo 20 menutup daftar database).',
+      };
+    }
+    return { ok: false, message: firstLine };
+  }
+  const result = payload.result || {};
+  if (!result.uid) return { ok: false, message: 'Odoo menerima permintaan tetapi tidak memberi uid.' };
+
+  let sessionId = '';
+  const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
+  for (const raw of cookies) {
+    const match = /(?:^|;\s*)session_id=([^;]+)/.exec(raw);
+    if (match) sessionId = match[1];
+  }
+  if (!sessionId) {
+    const match = /session_id=([^;]+)/.exec(response.headers.get('set-cookie') || '');
+    if (match) sessionId = match[1];
+  }
+  if (!sessionId) return { ok: false, message: 'Odoo tidak mengirim cookie sesi.' };
+
+  await setSetting(env, 'odoo.session', sessionId);
+  await setSetting(env, 'odoo.connected', '1');
+  settings['odoo.session'] = sessionId;
+
+  // Simpan hash kredensial terakhir yang berhasil supaya login webapp tetap
+  // bisa dipakai saat Odoo sedang mati (mode luring).
+  const login = String(params.login || 'admin');
+  const salt = settings['auth.salt'] || randomToken();
+  const hash = await pbkdf2(String(params.password || ''), salt);
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('auth.login', ?)").bind(login),
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('auth.salt', ?)").bind(salt),
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
+  ]);
+
+  return { ok: true, uid: result.uid, sessionId, name: String(result.name || result.username || login) };
+}
+
+async function odooCall(env, settings, model, method, args = [], kwargs = {}) {
+  const origin = normalizeOrigin(settings['odoo.url']);
+  if (!origin) throw new Error('URL Odoo belum diisi.');
+  const headers = { 'content-type': 'application/json', accept: 'application/json' };
+  if (settings['odoo.session']) headers.cookie = `session_id=${settings['odoo.session']}`;
+
+  const response = await fetchWithTimeout(`${origin}/web/dataset/call_kw`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { model, method, args, kwargs } }),
+  });
+
+  const text = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error(`Odoo ${model}.${method}: jawaban bukan JSON (HTTP ${response.status}).`);
+  }
+  if (payload.error) {
+    const message = payload.error?.data?.message || payload.error?.message || `Odoo menolak ${model}.${method}.`;
+    const error = new Error(String(message).split('\n')[0]);
+    error.sessionInvalid = response.status === 401 || /session|access denied/i.test(String(message));
+    throw error;
+  }
+  return payload.result;
+}
+
+async function odooReady(env, settings) {
+  if (!settings['odoo.url']) return { ok: false, message: 'URL Odoo belum diisi.' };
+  if (!settings['odoo.session']) return odooLogin(env, settings);
+  try {
+    await odooCall(env, settings, 'ir.attachment', 'search_read', [[['name', '=', '__sarang_ping__']]], {
+      fields: ['id'],
+      limit: 1,
+    });
+    return { ok: true };
+  } catch (error) {
+    if (error.sessionInvalid) {
+      await setSetting(env, 'odoo.session', '');
+      delete settings['odoo.session'];
+      return odooLogin(env, settings);
+    }
+    return { ok: false, message: String(error) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sinkronisasi cermin lokal <-> Odoo
+// ---------------------------------------------------------------------------
+
+async function syncNow(env) {
+  const settings = await loadSettings(env);
+  const report = { ok: false, status: 'luring', message: '', pushed: 0, pulled: 0, pending: 0, connected: false, at: new Date().toISOString() };
+
+  const pendingRow = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
+  report.pending = Number(pendingRow?.total || 0);
+
+  if (!settings['odoo.url']) {
+    report.status = 'nonaktif';
+    report.message = 'URL Odoo belum diisi. Data tetap tersimpan di D1.';
+    await saveSyncState(env, report);
+    return report;
+  }
+
+  const ready = await odooReady(env, settings);
+  if (!ready.ok) {
+    report.status = 'luring';
+    const detail = String(ready.message || '').replace(/\.+$/, '');
+    report.message = `Odoo belum bisa dihubungi: ${detail}. Data tetap tersimpan di D1.`;
+    await saveSyncState(env, report);
+    return report;
+  }
+
+  report.connected = true;
+
+  // --- Dorong perubahan lokal (outbox) -----------------------------------
+  try {
+    const rows = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of rows.results || []) {
+      try {
+        if (row.op === 'delete') {
+          if (row.odoo_id) await odooCall(env, settings, 'ir.attachment', 'unlink', [[row.odoo_id]]);
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          await env.DB.prepare('DELETE FROM records WHERE id = ? AND deleted = 1').bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+
+        const record = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0').bind(row.record_id).first();
+        if (!record) {
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          continue;
+        }
+
+        const name = attachmentName(record.collection, record.id);
+        const datas = base64EncodeText(record.data);
+        let odooId = row.odoo_id || record.odoo_id;
+
+        if (!odooId) {
+          const found = await odooCall(env, settings, 'ir.attachment', 'search_read', [[['name', '=', name]]], {
+            fields: ['id'],
+            limit: 1,
+          });
+          if (Array.isArray(found) && found.length) odooId = found[0].id;
+        }
+
+        if (odooId) {
+          await odooCall(env, settings, 'ir.attachment', 'write', [[odooId], { name, datas }]);
+        } else {
+          odooId = await odooCall(env, settings, 'ir.attachment', 'create', [
+            { name, datas, mimetype: 'application/json' },
+          ]);
+        }
+
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?")
+          .bind(record.id, row.id)
+          .run();
+        const newer = await env.DB.prepare('SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?').bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, dirty = ? WHERE id = ?')
+          .bind(odooId, remaining > 0 ? 1 : 0, record.id)
+          .run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message = String(error).split('\n')[0];
+        if (/session|access denied/i.test(message)) {
+          await setSetting(env, 'odoo.session', '');
+          settings['odoo.session'] = '';
+          report.message = 'Sesi Odoo berakhir; akan dicoba lagi pada sinkron berikutnya.';
+          break;
+        }
+        await env.DB.prepare(
+          "UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?",
+        )
+          .bind(attempts, message, attempts, row.id)
+          .run();
+        report.message = message;
+      }
+    }
+  } catch (error) {
+    report.message = String(error);
+  }
+
+  // --- Tarik perubahan dari Odoo -----------------------------------------
+  try {
+    const watermark = String(settings['sync.watermark'] || SYNC_WATERMARK_START);
+    const rows = await odooCall(
+      env,
+      settings,
+      'ir.attachment',
+      'search_read',
+      [[['name', 'like', SYNC_ATTACHMENT_PREFIX], ['write_date', '>', watermark]]],
+      { fields: ['id', 'name', 'datas', 'write_date'], limit: 120, order: 'write_date asc' },
+    );
+    let newest = watermark;
+    for (const row of rows || []) {
+      const name = String(row.name || '');
+      const match = ATTACHMENT_NAME.exec(name);
+      if (!match) continue;
+      const [, collection, recordId] = match;
+      if (String(row.write_date || '') > newest) newest = String(row.write_date);
+      if (!COLLECTIONS.has(collection)) continue;
+
+      let data;
+      try {
+        data = JSON.parse(base64DecodeText(row.datas || ''));
+        if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      } catch {
+        continue;
+      }
+
+      const existing = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(recordId).first();
+      const serialized = JSON.stringify(data);
+      if (!existing) {
+        const stamp = Date.now();
+        await env.DB.prepare(
+          'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, ?, ?, ?, ?, 0, 0)',
+        )
+          .bind(recordId, collection, row.id, serialized, stamp, stamp)
+          .run();
+        report.pulled += 1;
+      } else if (!Number(existing.dirty) && !Number(existing.deleted) && existing.data !== serialized) {
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, updated_at = ? WHERE id = ?')
+          .bind(row.id, serialized, Date.now(), recordId)
+          .run();
+        report.pulled += 1;
+      } else if (!existing.odoo_id) {
+        await env.DB.prepare('UPDATE records SET odoo_id = ? WHERE id = ?').bind(row.id, recordId).run();
+      }
+    }
+    await setSetting(env, 'sync.watermark', newest);
+  } catch (error) {
+    report.message = report.message || String(error);
+  }
+
+  const pendingAfter = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
+  report.pending = Number(pendingAfter?.total || 0);
+  report.ok = true;
+  report.status = 'tersambung';
+  report.message =
+    report.message ||
+    `Tersinkron dengan Odoo — ${report.pushed} dikirim, ${report.pulled} diterima` +
+      (report.pending ? `, ${report.pending} menunggu.` : '.');
+  await saveSyncState(env, report);
+  return report;
+}
+
+async function saveSyncState(env, report) {
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sync.last_at', ?)").bind(String(Date.now())),
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sync.last_status', ?)").bind(report.status),
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('sync.last_message', ?)").bind(report.message),
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('odoo.connected', ?)").bind(report.connected ? '1' : '0'),
+  ]);
+}
+
+async function maybeAutoSync(env) {
+  try {
+    const settings = await loadSettings(env);
+    if (settings['sync.auto'] !== '1') return;
+    if (!settings['odoo.url']) return;
+    const running = Number(settings['sync.running'] || 0);
+    if (Date.now() - running < 20000) return;
+    await setSetting(env, 'sync.running', String(Date.now()));
+    await syncNow(env);
+  } catch {
+    /* sinkron otomatis bersifat best-effort; status terakhir tetap tersimpan */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bentuk data untuk aplikasi
+// ---------------------------------------------------------------------------
+
+function publicSettings(settings) {
+  return {
+    odoo_url: settings['odoo.url'] || '',
+    odoo_db: settings['odoo.db'] || '',
+    odoo_user: settings['odoo.user'] || 'admin',
+    auto_sync: settings['sync.auto'] === '1',
+    has_password: (settings['odoo.password'] || '').length > 0,
+    connected: settings['odoo.connected'] === '1',
+  };
+}
+
+function publicSync(settings) {
+  return {
+    last_at: Number(settings['sync.last_at'] || 0),
+    status: settings['sync.last_status'] || 'belum',
+    message: settings['sync.last_message'] || '',
+    auto: settings['sync.auto'] === '1',
+  };
+}
+
+function recordFromRow(row) {
+  let data = {};
+  try {
+    const parsed = JSON.parse(row.data || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) data = parsed;
+  } catch {
+    data = {};
+  }
+  return {
+    id: row.id,
+    collection: row.collection,
+    odoo_id: row.odoo_id || null,
+    data,
+    updated_at: Number(row.updated_at || 0),
+    dirty: Number(row.dirty) === 1,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Handler API
+// ---------------------------------------------------------------------------
+
+async function handleLogin(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.');
+  }
+  const identifier = String(body?.identifier || '').trim();
+  const password = String(body?.password || '');
+  if (!identifier || !password) return problem(400, 'missing_credentials', 'Isi nama pengguna dan kata sandi.');
+
+  const settings = await loadSettings(env);
+  const odoo = await odooLogin(env, settings);
+  if (!odoo.ok) {
+    // Mode luring: cocokkan dengan kredensial terakhir yang berhasil.
+    const cachedLogin = settings['auth.login'] || 'admin';
+    const salt = settings['auth.salt'] || '';
+    const expected = settings['auth.hash'] || '';
+    const hash = salt ? await pbkdf2(password, salt) : '';
+    if (identifier.toLowerCase() !== cachedLogin.toLowerCase() || !expected || !sameText(hash, expected)) {
+      return problem(401, 'unauthenticated', `Masuk ditolak (Odoo: ${odoo.message}).`);
+    }
+  }
+
+  const login = odoo.ok ? String((await env.DB.prepare("SELECT value FROM settings WHERE key = 'auth.login'").first())?.value || identifier) : identifier;
+  const role = login.toLowerCase() === 'admin' || identifier.toLowerCase() === 'admin' ? 'admin' : 'semut';
+  const name = odoo.name || login;
+  const token = randomToken();
+  const now = Date.now();
+  await env.DB.prepare(
+    'INSERT INTO sessions (token, login, name, role, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(token, login, name, role, now + SESSION_TTL_MS, now)
+    .run();
+
+  if (odoo.ok) {
+    await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now).run();
+  }
+
+  return jsonBody({
+    token,
+    user: { login, name, role },
+    odoo: { connected: odoo.ok, message: odoo.ok ? 'Tersambung ke Odoo.' : odoo.message },
+  });
+}
+
+async function handleState(request, env, ctx) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  const settings = await loadSettings(env);
+  const counts = {};
+  const rows = await env.DB.prepare(
+    'SELECT collection, COUNT(*) AS total FROM records WHERE deleted = 0 GROUP BY collection',
+  ).all();
+  for (const row of rows.results || []) counts[row.collection] = Number(row.total || 0);
+  const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
+
+  if (ctx && settings['sync.auto'] === '1') ctx.waitUntil(maybeAutoSync(env));
+
+  return jsonBody({
+    user: { login: session.login, name: session.name, role: session.role },
+    menus: menusForRole(session.role),
+    counts,
+    pending: Number(pending?.total || 0),
+    settings: publicSettings(settings),
+    sync: publicSync(settings),
+  });
+}
+
+async function handleRecords(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const collection = String(url.searchParams.get('collection') || '').trim();
+    if (collection && !COLLECTIONS.has(collection)) return problem(400, 'unknown_collection', 'Koleksi tidak dikenal.');
+    const rows = collection
+      ? await env.DB.prepare(
+          'SELECT * FROM records WHERE deleted = 0 AND collection = ? ORDER BY updated_at DESC LIMIT 300',
+        )
+          .bind(collection)
+          .all()
+      : await env.DB.prepare('SELECT * FROM records WHERE deleted = 0 ORDER BY updated_at DESC LIMIT 300').all();
+    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+  }
+
+  if (request.method === 'POST') {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.');
+    }
+    const collection = String(body?.collection || '').trim();
+    if (!COLLECTIONS.has(collection)) return problem(400, 'unknown_collection', 'Koleksi tidak dikenal.');
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    }
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) {
+      return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    }
+
+    const now = Date.now();
+    let id = String(body?.id || '').trim();
+    const existing = id
+      ? await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first()
+      : null;
+
+    if (existing) {
+      if (existing.collection !== collection) return problem(409, 'collection_mismatch', 'Koleksi catatan tidak cocok.');
+      await env.DB.prepare('UPDATE records SET data = ?, updated_at = ?, dirty = 1, deleted = 0 WHERE id = ?')
+        .bind(serialized, now, id)
+        .run();
+    } else {
+      if (!id) id = crypto.randomUUID();
+      await env.DB.prepare(
+        'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, NULL, ?, ?, ?, 1, 0)',
+      )
+        .bind(id, collection, serialized, now, now)
+        .run();
+    }
+
+    if (existing) {
+      await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND status = 'pending'")
+        .bind(id)
+        .run();
+    }
+    await env.DB.prepare(
+      "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'upsert', ?, 'pending', ?)",
+    )
+      .bind(id, collection, existing?.odoo_id || null, now)
+      .run();
+
+    const row = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleDelete(request, env, id) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record) return problem(404, 'not_found', 'Catatan tidak ditemukan.');
+
+  await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert'").bind(id).run();
+  if (record.odoo_id) {
+    await env.DB.prepare('UPDATE records SET deleted = 1, dirty = 1, updated_at = ? WHERE id = ?')
+      .bind(Date.now(), id)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'delete', ?, 'pending', ?)",
+    )
+      .bind(id, record.collection, record.odoo_id, Date.now())
+      .run();
+  } else {
+    await env.DB.prepare('DELETE FROM records WHERE id = ?').bind(id).run();
+  }
+  return jsonBody({ ok: true });
+}
+
+async function handleSync(request, env) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const report = await syncNow(env);
+  return jsonBody({ ...report, sync: publicSync(await loadSettings(env)) });
+}
+
+async function handleSettings(request, env) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh mengubah pengaturan.');
+
+  if (request.method === 'GET') {
+    return jsonBody({ settings: publicSettings(await loadSettings(env)) });
+  }
+  if (request.method !== 'PUT' && request.method !== 'POST') {
+    return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.');
+  }
+
+  const settings = await loadSettings(env);
+  if (body?.odoo_url !== undefined) await setSetting(env, 'odoo.url', String(body.odoo_url).trim());
+  if (body?.odoo_db !== undefined) await setSetting(env, 'odoo.db', String(body.odoo_db).trim());
+  if (body?.odoo_user !== undefined) await setSetting(env, 'odoo.user', String(body.odoo_user).trim() || 'admin');
+  if (body?.odoo_password) await setSetting(env, 'odoo.password', String(body.odoo_password));
+  if (body?.auto_sync !== undefined) await setSetting(env, 'sync.auto', body.auto_sync ? '1' : '0');
+  await setSetting(env, 'odoo.session', '');
+  await setSetting(env, 'odoo.connected', '0');
+
+  const fresh = await loadSettings(env);
+  const probe = await odooLogin(env, fresh);
+  if (probe.ok) {
+    await setSetting(env, 'odoo.connected', '1');
+  }
+  const report = await syncNow(env);
+
+  return jsonBody({
+    ok: probe.ok,
+    connected: probe.ok,
+    message: probe.ok ? 'Odoo tersambung.' : probe.message,
+    settings: publicSettings(await loadSettings(env)),
+    sync: publicSync(await loadSettings(env)),
+    report,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Proxy lama (kompatibilitas gateway /v1 dsb.)
+// ---------------------------------------------------------------------------
+
+async function proxy(request, env, url) {
+  const origin = normalizeOrigin(env.SARANG_API_ORIGIN || env.SARANG_ODOO_URL || DEFAULT_ODOO_URL);
+  let target;
+  try {
+    target = new URL(url.pathname + url.search, `${origin}/`);
+  } catch (error) {
+    return problem(500, 'bad_origin', `SARANG_API_ORIGIN tidak valid: ${error}`);
+  }
+
+  const headers = new Headers(request.headers);
+  headers.delete('host');
+
+  const init = { method: request.method, headers, redirect: 'manual' };
+  if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
+
+  let upstream;
+  try {
+    upstream = await fetch(target, init);
+  } catch (error) {
+    return problem(502, 'upstream_unreachable', `${error}`);
+  }
+
+  const responseHeaders = new Headers(upstream.headers);
+  responseHeaders.delete('content-encoding');
+  responseHeaders.delete('content-length');
+  responseHeaders.delete('transfer-encoding');
+  responseHeaders.delete('connection');
+  rewriteSetCookie(responseHeaders);
+
+  const location = responseHeaders.get('location');
+  if (location) {
+    try {
+      const resolved = new URL(location, target);
+      if (resolved.origin === new URL(origin).origin) {
+        responseHeaders.set('location', `${url.origin}${resolved.pathname}${resolved.search}`);
+      }
+    } catch {
+      /* biarkan location apa adanya */
+    }
+  }
+
+  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+}
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    const theaterRes = await handleTheater(request, url);
+    if (theaterRes) return theaterRes;
+
+    if (url.pathname === '/healthz') {
+      let db = false;
+      try {
+        await ensureSchema(env);
+        db = true;
+      } catch {
+        db = false;
+      }
+      return jsonBody({
+        ok: true,
+        app: 'sarang-webapp',
+        db,
+        default_odoo: DEFAULT_ODOO_URL,
+        at: new Date().toISOString(),
+      });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        await ensureSchema(env);
+      } catch (error) {
+        return problem(503, 'database_unavailable', `D1 belum siap: ${error}`);
+      }
+
+      try {
+        if (url.pathname === '/api/auth/login' && request.method === 'POST') return handleLogin(request, env);
+        if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+          const token = /^Bearer\s+(.+)$/i.exec((request.headers.get('authorization') || '').trim())?.[1];
+          if (token) await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token.trim()).run();
+          return jsonBody({ ok: true });
+        }
+        if (url.pathname === '/api/state' && request.method === 'GET') return handleState(request, env, ctx);
+        if (url.pathname === '/api/records') return handleRecords(request, env, url);
+        if (url.pathname.startsWith('/api/records/') && request.method === 'DELETE') {
+          return handleDelete(request, env, decodeURIComponent(url.pathname.slice('/api/records/'.length)));
+        }
+        if (url.pathname === '/api/sync' && (request.method === 'POST' || request.method === 'GET')) {
+          return handleSync(request, env);
+        }
+        if (url.pathname === '/api/settings') return handleSettings(request, env);
+        return problem(404, 'not_found', 'Rute API tidak dikenal.');
+      } catch (error) {
+        return problem(500, 'internal_error', String(error));
+      }
+    }
+
+    if (isProxyPath(url.pathname)) return proxy(request, env, url);
+
+    return env.ASSETS.fetch(request);
+  },
+};
 // ---------- In-memory theater live state (no separate Node backend) ----------
 const THEATER_STATE = {
   channels: new Map(),
@@ -70,16 +1035,6 @@ function json(status, body) {
 
 async function readBody(req) {
   try { return await req.json(); } catch { return {}; }
-}
-
-function rewriteSetCookie(headers) {
-  const cookies = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
-  if (!cookies.length) return;
-  headers.delete('set-cookie');
-  for (const raw of cookies) {
-    const kept = raw.split(';').map((p) => p.trim()).filter((p) => p && !/^domain=/i.test(p));
-    headers.append('set-cookie', kept.join('; '));
-  }
 }
 
 // ---------- Theater endpoint handler (returns Response or null) ----------
@@ -226,158 +1181,3 @@ async function handleTheater(req, url) {
   }
   return null;
 }
-
-// ---------- Demo/mock fallback for /v1 when backend is unavailable ----------
-const MOCK_THEATERS = [{ name: 'Teater Parfum', slug: 'teater-parfum', actions: ['start', 'stop', 'ack'] }];
-const MOCK_PRODUCTS = [
-  { id: 1, name: 'Parfum Kopi Dingin', code: 'PK-01', price: 150000, currency: 'IDR', category: 'Kopi', description: 'Aroma kopi dingin dengan nuansa karamel.', active: true },
-  { id: 2, name: 'Marbella Rose', code: 'MR-02', price: 220000, currency: 'IDR', category: 'Floral', description: 'Rose elegan untuk malam hari.', active: true },
-];
-const MOCK_SCENES = [{ id: 'scene-1', name: 'Adegan 1' }];
-
-async function handleMockV1(request, url) {
-  const path = url.pathname;
-  const method = request.method;
-  if (path === '/v1/auth/token' && method === 'POST') {
-    return json(200, {
-      token: 'mock-token',
-      refresh_token: 'mock-refresh',
-      expires_at: new Date(Date.now() + 3600000).toISOString(),
-      worker: { id: 'w1', name: 'Tester', code: 'T1' },
-      colony: { id: 'c1', code: 'COL', name: 'Koloni', status: 'active', timezone: 'Asia/Jakarta' },
-      roles: ['member', 'steward', 'admin'],
-    });
-  }
-  if (path === '/v1/auth/refresh' && method === 'POST') {
-    return json(200, {
-      token: 'mock-token',
-      refresh_token: 'mock-refresh',
-      expires_at: new Date(Date.now() + 3600000).toISOString(),
-      worker: { id: 'w1', name: 'Tester', code: 'T1' },
-      colony: { id: 'c1', code: 'COL', name: 'Koloni', status: 'active', timezone: 'Asia/Jakarta' },
-      roles: ['member', 'steward', 'admin'],
-    });
-  }
-  if (path === '/v1/auth/revoke' && method === 'POST') return json(200, { ok: true });
-  if (path === '/v1/workers/me' && method === 'GET') return json(200, { id: 'w1', name: 'Tester', code: 'T1' });
-  if (path === '/v1/colony' && method === 'GET') return json(200, { id: 'c1', code: 'COL', name: 'Koloni', status: 'active', timezone: 'Asia/Jakarta' });
-  if (path === '/v1/missions' && method === 'GET') {
-    return json(200, { items: [{ id: 'm1', title: 'Misi Demo', state: 'assigned', version: 1, proof_required: false, template: 'demo', colony: 'COL', description: 'Data demo', due: null, assigned_to: 'Tester', confirmer: null, updated_at: new Date().toISOString() }], next_cursor: null });
-  }
-  if (path === '/v1/resources' && method === 'GET') {
-    return json(200, { items: [{ id: 'r1', kind: 'tool', name: 'Sumber Daya Demo', active: true, version: 1 }] });
-  }
-  if (path === '/v1/events' && method === 'GET') return json(200, { items: [], next_cursor: 0 });
-  if (path === '/v1/products' && method === 'GET') return json(200, MOCK_PRODUCTS);
-  const mProduct = path.match(/^\/v1\/products\/(\d+)$/);
-  if (mProduct && method === 'GET') {
-    const p = MOCK_PRODUCTS.find((x) => x.id === Number(mProduct[1]));
-    if (!p) return json(404, { code: 'not_found', detail: 'not found' });
-    return json(200, p);
-  }
-  if (path === '/v1/theaters' && method === 'GET') return json(200, MOCK_THEATERS);
-  const mDetail = path.match(/^\/v1\/theaters\/([^/]+)$/);
-  if (mDetail && method === 'GET') return json(200, { name: 'Teater Parfum', slug: mDetail[1], actions: ['start', 'stop', 'ack'] });
-  const mScenes = path.match(/^\/v1\/theaters\/([^/]+)\/scenes$/);
-  if (mScenes && method === 'GET') return json(200, MOCK_SCENES);
-  const mLive = path.match(/^\/v1\/theaters\/([^/]+)\/live$/);
-  if (mLive && method === 'POST') {
-    const body = await readBody(request);
-    return json(200, { name: 'Teater Parfum', slug: mLive[1], lastAction: body.action });
-  }
-  return null;
-}
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type' } });
-    }
-
-    if (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg') {
-      return new Response(null, { status: 204 });
-    }
-
-  if (url.pathname === '/healthz') {
-      return new Response(JSON.stringify({ ok: true, proxy: env.SARANG_API_ORIGIN || DEFAULT_API_ORIGIN }), {
-        headers: { 'content-type': 'application/json; charset=utf-8' },
-      });
-    }
-
-    const isV1 = url.pathname === '/v1' || url.pathname.startsWith('/v1/');
-    const authHeader = request.headers.get('authorization') || '';
-    if (isV1 && authHeader.includes('mock-token') && isDemoMode(env)) {
-      const mockRes = await handleMockV1(request, url);
-      if (mockRes) return mockRes;
-    }
-
-    // Theater live endpoints (handled in Worker, no separate Node backend)
-    const theaterRes = await handleTheater(request, url);
-    if (theaterRes) return theaterRes;
-
-    if (!isProxyPath(url.pathname)) {
-      return env.ASSETS.fetch(request);
-    }
-
-    const origin = (env.SARANG_API_ORIGIN || DEFAULT_API_ORIGIN).replace(/\/+$/, '');
-    let target;
-    try {
-      target = new URL(url.pathname + url.search, `${origin}/`);
-    } catch (error) {
-      return new Response(JSON.stringify({ ok: false, error: `SARANG_API_ORIGIN tidak valid: ${error}` }), {
-        status: 500,
-        headers: { 'content-type': 'application/problem+json' },
-      });
-    }
-
-    const headers = new Headers(request.headers);
-    headers.delete('host');
-
-    const init = { method: request.method, headers, redirect: 'manual' };
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      init.body = request.body;
-      init.duplex = 'half';
-    }
-
-    const isAuthEndpoint = url.pathname === '/v1/auth/token' || url.pathname === '/v1/auth/refresh';
-    let upstream;
-    let useMockFallback = false;
-    try {
-      upstream = await fetch(target, init);
-      if (isAuthEndpoint && upstream.status >= 500 && isDemoMode(env)) useMockFallback = true;
-    } catch (error) {
-      if (isAuthEndpoint && isDemoMode(env)) useMockFallback = true;
-      else {
-        return new Response(
-          JSON.stringify({ ok: false, code: 'upstream_unreachable', detail: `${error}` }),
-          { status: 502, headers: { 'content-type': 'application/problem+json' } },
-        );
-      }
-    }
-    if (useMockFallback) {
-      const mockRes = await handleMockV1(request, url);
-      if (mockRes) return mockRes;
-    }
-
-    const responseHeaders = new Headers(upstream.headers);
-    responseHeaders.delete('content-encoding');
-    responseHeaders.delete('content-length');
-    responseHeaders.delete('transfer-encoding');
-    responseHeaders.delete('connection');
-    rewriteSetCookie(responseHeaders);
-
-    const location = responseHeaders.get('location');
-    if (location) {
-      try {
-        const resolved = new URL(location, target);
-        if (resolved.origin === new URL(origin).origin) {
-          responseHeaders.set('location', `${url.origin}${resolved.pathname}${resolved.search}`);
-        }
-      } catch { /* biarkan */ }
-    }
-
-    return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
-  },
-};
