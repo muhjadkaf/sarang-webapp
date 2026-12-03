@@ -15,10 +15,14 @@ class EventsScreen extends StatefulWidget {
 }
 
 class _EventsScreenState extends State<EventsScreen> {
+  static const _indent = JsonEncoder.withIndent('  ');
+
   final List<SarangEvent> _items = [];
-  bool _loading = true;
-  String? _error;
   int _after = 0;
+  bool _loading = true;
+  bool _loadingMore = false;
+  String? _error;
+  int _request = 0;
 
   @override
   void initState() {
@@ -26,40 +30,54 @@ class _EventsScreenState extends State<EventsScreen> {
     _load();
   }
 
-  Future<void> _load({bool append = false}) async {
+  Future<void> _load({bool keepItems = false}) async {
+    final request = ++_request;
     final client = AppScope.of(context).client;
     setState(() {
-      _loading = !append;
+      _loading = !keepItems;
       _error = null;
     });
     try {
-      final page = await client.events(after: append ? _after : 0, limit: 100);
-      if (!mounted) return;
+      final page = await client.events(after: 0, limit: 100);
+      if (!mounted || request != _request) return;
       setState(() {
-        final fresh = [...page.items]..sort((a, b) => b.seq.compareTo(a.seq));
-        if (append) {
-          final known = _items.map((event) => event.id).toSet();
-          _items.addAll(fresh.where((event) => !known.contains(event.id)));
-        } else {
-          _items
-            ..clear()
-            ..addAll(fresh);
-        }
-        if (_items.isNotEmpty && _items.first.seq > _after) _after = _items.first.seq;
+        _items
+          ..clear()
+          ..addAll(page.items.reversed);
+        _after = page.items.isEmpty ? 0 : page.items.last.seq;
         _loading = false;
       });
     } on ApiProblem catch (problem) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = problem.message;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = 'Gagal memuat event: $error';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore) return;
+    final client = AppScope.of(context).client;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await client.events(after: _after, limit: 100);
+      if (!mounted) return;
+      setState(() {
+        _items.addAll(page.items.reversed);
+        if (page.items.isNotEmpty) _after = page.items.last.seq;
+        _loadingMore = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loadingMore = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal memuat event berikutnya: $error')));
     }
   }
 
@@ -69,75 +87,77 @@ class _EventsScreenState extends State<EventsScreen> {
     final error = _error;
     if (error != null) return ErrorView(message: error, onRetry: _load);
     if (_items.isEmpty) {
-      return const EmptyView(message: 'Belum ada event setelah urutan ini.', icon: Icons.bolt_outlined);
+      return const EmptyView(message: 'Belum ada event di koloni ini.', icon: Icons.bolt_outlined);
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(keepItems: true),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
-        itemCount: _items.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemCount: 1 + _items.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
-          if (index == _items.length) {
-            return Center(
-              child: OutlinedButton.icon(
-                onPressed: () => _load(append: true),
-                icon: const Icon(Icons.download, size: 18),
-                label: const Text('Muat event baru'),
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '${_items.length} event · seq terakhir $_after',
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
               ),
             );
           }
-          return _EventCard(event: _items[index]);
-        },
-      ),
-    );
-  }
-}
-
-class _EventCard extends StatelessWidget {
-  const _EventCard({required this.event});
-
-  final SarangEvent event;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hasData = event.data.isNotEmpty;
-    return Card(
-      child: ExpansionTile(
-        shape: const Border(),
-        leading: CircleAvatar(
-          backgroundColor: scheme.secondaryContainer,
-          foregroundColor: scheme.onSecondaryContainer,
-          radius: 18,
-          child: const Icon(Icons.bolt, size: 18),
-        ),
-        title: Text(event.type, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-        subtitle: Text(
-          '${event.subject} · ${formatDate(event.at)}${event.actor == null ? '' : ' · ${event.actor}'}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12),
-        ),
-        trailing: Text('#${event.seq}', style: TextStyle(fontSize: 11, color: scheme.outline)),
-        children: hasData
-            ? [
+          if (index == _items.length) {
+            return Center(
+              child: _loadingMore
+                  ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator())
+                  : OutlinedButton.icon(
+                      onPressed: _loadMore,
+                      icon: const Icon(Icons.expand_more),
+                      label: const Text('Muat event berikutnya'),
+                    ),
+            );
+          }
+          final event = _items[index - 1];
+          return Card(
+            child: ExpansionTile(
+              shape: const Border(),
+              leading: CircleAvatar(
+                radius: 18,
+                backgroundColor: Theme.of(context).colorScheme.tertiaryContainer,
+                foregroundColor: Theme.of(context).colorScheme.onTertiaryContainer,
+                child: Text('${event.seq}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+              ),
+              title: Text(event.type, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+              subtitle: Text(
+                [event.subject, formatDate(event.at)].where((part) => part.isNotEmpty).join(' · '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11),
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                if (event.actor != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('aktor: ${event.actor}', style: const TextStyle(fontSize: 11)),
+                  ),
+                const SizedBox(height: 8),
                 Container(
                   width: double.infinity,
-                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: SelectableText(
-                    const JsonEncoder.withIndent('  ').convert(event.data),
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11, height: 1.4),
+                    _indent.convert(event.data),
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
                   ),
                 ),
-              ]
-            : const [SizedBox.shrink()],
+              ],
+            ),
+          );
+        },
       ),
     );
   }

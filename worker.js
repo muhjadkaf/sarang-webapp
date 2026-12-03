@@ -4,8 +4,8 @@
  * Tugas:
  *  1. Menyajikan build Flutter web (`build/web`) sebagai aset statis.
  *  2. Meneruskan panggilan API (`/v1`, `/api`, `/web`, `/scentmod`, `/scent`,
- *     `/alkaff`, `/websocket`, `/.well-known`) ke backend Sarang Semut/Odoo dari
- *     sisi server, sehingga browser tetap same-origin dan tidak terkena CORS.
+ *     `/alkaff`, `/websocket`) ke backend Sarang Semut/Odoo dari sisi server,
+ *     sehingga browser tetap same-origin dan tidak terkena CORS.
  *
  * Origin backend diatur lewat variabel `SARANG_API_ORIGIN` (Sites → Secrets /
  * environment variable). Tanpa itu dipakai default di bawah.

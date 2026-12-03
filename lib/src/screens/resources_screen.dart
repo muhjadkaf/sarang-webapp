@@ -16,12 +16,11 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
   static const _kinds = <({String value, String label})>[
     (value: '', label: 'Semua'),
     (value: 'commodity', label: 'Komoditas'),
+    (value: 'facility', label: 'Fasilitas'),
     (value: 'bottle', label: 'Botol'),
     (value: 'cap', label: 'Tutup'),
     (value: 'liquid', label: 'Parfum cair'),
     (value: 'sticker', label: 'Stiker'),
-    (value: 'packaging', label: 'Kemasan'),
-    (value: 'facility', label: 'Fasilitas'),
   ];
 
   final List<Resource> _items = [];
@@ -98,7 +97,6 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
         SizedBox(
@@ -119,23 +117,7 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: [
-              Text(
-                '${_items.length} sumber daya${_cursor == null ? '' : ' (lebih banyak tersedia)'}',
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-              const Spacer(),
-              IconButton(
-                tooltip: 'Muat ulang',
-                onPressed: _loading ? null : () => _load(keepItems: true),
-                icon: const Icon(Icons.refresh, size: 20),
-              ),
-            ],
-          ),
-        ),
+        const Divider(height: 1),
         Expanded(child: _body()),
       ],
     );
@@ -153,46 +135,43 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
-        itemCount: _items.length + (_cursor == null ? 0 : 1),
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemCount: 1 + _items.length + (_cursor == null ? 0 : 1),
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
-          if (index >= _items.length) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: _loadingMore
-                    ? const CircularProgressIndicator()
-                    : OutlinedButton(onPressed: _loadMore, child: const Text('Muat lagi')),
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '${_items.length} sumber daya',
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
               ),
             );
           }
-          final resource = _items[index];
+          final itemIndex = index - 1;
+          if (itemIndex >= _items.length) {
+            return Center(
+              child: _loadingMore
+                  ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator())
+                  : OutlinedButton(onPressed: _loadMore, child: const Text('Muat lagi')),
+            );
+          }
+          final resource = _items[itemIndex];
           return Card(
             child: ListTile(
               leading: CircleAvatar(
-                backgroundColor: scheme.surfaceContainerHighest,
-                child: Icon(_iconFor(resource.kind), size: 20),
+                backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+                foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                child: const Icon(Icons.category_outlined, size: 20),
               ),
               title: Text(resource.name),
-              subtitle: Text('${kindLabel(resource.kind)}${resource.unit == null ? '' : ' · ${resource.unit}'}'),
+              subtitle: Text([kindLabel(resource.kind), if (resource.unit != null) resource.unit!].join(' · ')),
               trailing: resource.active
-                  ? null
-                  : Text('nonaktif', style: TextStyle(fontSize: 11, color: scheme.outline)),
+                  ? const Icon(Icons.check_circle_outline, size: 18)
+                  : const Icon(Icons.pause_circle_outline, size: 18),
             ),
           );
         },
       ),
     );
   }
-
-  static IconData _iconFor(String kind) => switch (kind) {
-        'commodity' => Icons.grass_outlined,
-        'bottle' => Icons.local_drink_outlined,
-        'cap' => Icons.circle_outlined,
-        'liquid' => Icons.water_drop_outlined,
-        'sticker' => Icons.label_outline,
-        'packaging' => Icons.inventory_outlined,
-        'facility' => Icons.factory_outlined,
-        _ => Icons.category_outlined,
-      };
 }

@@ -66,20 +66,18 @@ sisi server. Browser tetap same-origin, jadi tidak ada preflight CORS, dan cooki
 sesi Odoo (`Set-Cookie`) dirapikan agar berlaku di domain situs.
 
 1. `flutter build web --release`
-2. Hapus artefak yang tidak boleh diunggah: `find build/web -name '*.map' -delete`, `find build/web -name '*.symbols' -delete`, dan `rm -f build/web/.last_build_id`
+2. Hapus artefak yang tidak boleh diunggah: `find build/web -name '*.map' -delete` dan `rm -f build/web/.last_build_id`
 3. Deploy memakai `sites_manifest.json` (environment **preview** lebih dulu)
 4. Atur origin backend lewat variabel `SARANG_API_ORIGIN` (default `https://namlah.lokal.or.id`)
 
 ## Optimasi yang dipakai
 
 - Hanya dua dependency runtime; tidak ada `dio`, cookie manager, WebView, kamera,
-  peta, atau plugin native — semuanya tidak relevan untuk layar data.
+  peta, atau plugin native — semuanya tidak relevan untuk tiga layar data.
 - `IndexedStack` menjaga state antar tab; `ListView.separated` untuk daftar panjang;
-  widget `const` di jalur panas; tidak ada rebuild global selain `AppState`.
+  `const` widget di jalur panas; tidak ada rebuild global selain `AppState`.
 - Request API memakai path relatif sehingga tidak ada konfigurasi host di bundel.
 - Paginasi memakai `cursor` server, bukan offset, agar tetap benar saat data berubah.
-- Bundel JS rilis 2,7 MB (aplikasi lama 6,3 MB) dan ikon Material ter-tree-shake
-  dari 1,6 MB menjadi 5 KB.
 
 ## Batasan saat ini
 
