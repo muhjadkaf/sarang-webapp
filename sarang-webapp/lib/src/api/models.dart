@@ -160,14 +160,7 @@ class SettingsInfo {
     autoSync: json['auto_sync'] == true,
     hasPassword: json['has_password'] == true,
     connected: json['connected'] == true,
-    theme: () {
-      final raw = json['theme'];
-      if (raw is! String) return null;
-      for (final t in AppTheme.values) {
-        if (t.name == raw) return t;
-      }
-      return null;
-    }(),
+    theme: AppTheme.tryParse(json['theme'] as String?),
   );
 }
 

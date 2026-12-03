@@ -92,19 +92,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await AppScope.of(context).logout();
   }
 
-  IconData _getThemeIcon(AppTheme theme) {
-    switch (theme) {
-      case AppTheme.neoBrutalism:
-        return Icons.terrain;
-      case AppTheme.sticker:
-        return Icons.star;
-      case AppTheme.dopamine:
-        return Icons.psychology;
-      case AppTheme.memphis:
-        return Icons.palette;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -327,13 +314,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: AppTheme.values.map((theme) => ChoiceChip(
-                    label: Text(theme.toString().split('.').last.capitalize),
+                    label: Text(theme.label),
                     selected: _selectedTheme == theme,
                     onSelected: (_) {
-                  setState(() => _selectedTheme = theme);
-                  AppScope.of(context).theme = theme;
-                },
-                    avatar: Icon(_getThemeIcon(theme)),
+                      setState(() => _selectedTheme = theme);
+                      AppScope.of(context).theme = theme;
+                    },
+                    avatar: Icon(theme.icon),
                     labelPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   )).toList(),
                 ),
