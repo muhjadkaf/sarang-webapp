@@ -93,7 +93,8 @@ lib/
                 collection · settings
     widgets/    menu_icon.dart · status_views.dart
     app.dart    format.dart    theme.dart
-web/            index.html · manifest.json · ikon
+web/            index.html · manifest.json · ikon · theater/ (hasil build teater)
+theater/        sumber Vite + Three.js + server Node (alat lokal venue)
 worker.js       Worker Sites: aset Flutter + /api/* (D1) + sinkron Odoo + proxy
 sites_manifest.json
 ```
@@ -115,6 +116,28 @@ sites_manifest.json
 Proxy lama (`/v1`, `/web`, `/scentmod`, `/scent`, `/alkaff`, `/websocket`,
 `/.well-known`) tetap diteruskan ke `SARANG_API_ORIGIN`/`SARANG_ODOO_URL` dari
 sisi server untuk kompatibilitas.
+
+### Teater LIVE (same-origin)
+
+Halaman `/theater/` (panggung 3D) dan `/theater/console` ikut disajikan dari
+`build/web`. State teater disimpan di D1 (`env.DB`), jadi konsol dan panggung
+tetap sinkron antar-request tanpa backend Node:
+
+| Rute | Isi |
+| --- | --- |
+| `GET /api/health` | status layanan teater |
+| `GET/POST /control` | polling / dorong perintah panggung |
+| `GET/POST /control/state` | state panggung (tema, adegan, CTA, dsb.) |
+| `GET/POST /api/gift-queue` | antrean gift |
+| `POST /api/gift-queue/serve` | tandai gift sudah dilayani |
+| `GET /api/coin-drive/state` | koin terkumpul |
+| `GET /api/live-events` | feed event LIVE |
+| `POST /api/live/simulate` | simulasi komentar/gift/join |
+| `GET /api/live/status` | status connector (nonaktif di Worker) |
+| `GET /api/capabilities` | kapabilitas teater |
+
+Connector TikTok nyata, quotation/QR, prompt coin drive, dan start/stop LIVE
+tetap hanya ada di `theater/server` (Node) yang dijalankan di venue.
 
 ## Jalankan
 

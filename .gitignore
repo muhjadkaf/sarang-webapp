@@ -65,9 +65,9 @@ app.*.map.json
 .widget_preview/
 
 # Theater dependencies/build output
-/theater/node_modules/
-/theater/dist/
-/theater/.vite/
+/sarang-webapp/theater/node_modules/
+/sarang-webapp/theater/dist/
+/sarang-webapp/theater/.vite/
 
 # Local screenshots
 /*.png

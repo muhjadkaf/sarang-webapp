@@ -227,6 +227,48 @@ const SCHEMA = [
      created_at INTEGER NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS outbox_status_idx ON outbox (status, id)`,
+  `CREATE TABLE IF NOT EXISTS theater_commands (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     channel TEXT NOT NULL,
+     command TEXT NOT NULL,
+     payload TEXT NOT NULL,
+     source TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_commands_channel_idx ON theater_commands (channel, id)`,
+  `CREATE TABLE IF NOT EXISTS theater_state (
+     channel TEXT PRIMARY KEY,
+     state TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS theater_gift_queue (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     channel TEXT NOT NULL,
+     username TEXT NOT NULL,
+     nickname TEXT NOT NULL,
+     avatar TEXT NOT NULL,
+     gift_name TEXT NOT NULL,
+     diamonds INTEGER NOT NULL,
+     tier INTEGER NOT NULL,
+     served INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_gift_queue_channel_idx ON theater_gift_queue (channel, served, id)`,
+  `CREATE TABLE IF NOT EXISTS theater_coin_drive (
+     channel TEXT PRIMARY KEY,
+     coins INTEGER NOT NULL DEFAULT 0,
+     prompts INTEGER NOT NULL DEFAULT 0,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS theater_live_events (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     channel TEXT NOT NULL,
+     type TEXT NOT NULL,
+     subject TEXT NOT NULL,
+     data TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS theater_live_events_channel_idx ON theater_live_events (channel, seq)`,
 ];
 
 // Catatan: jangan cache Promise skema di level modul. Binding D1 `env.DB`
@@ -1175,12 +1217,391 @@ async function proxy(request, env, url) {
 }
 
 // ---------------------------------------------------------------------------
+// Teater LIVE same-origin (state di D1 agar bertahan antar-request)
+// ---------------------------------------------------------------------------
+//
+// Dipakai halaman `/theater/` (Vite + Three.js) yang ikut disajikan dari
+// `build/web`. State disimpan di D1 (`env.DB`) supaya konsol dan panggung tetap
+// sinkron walau request jatuh ke isolate Worker yang berbeda.
+
+function theaterParseJson(raw, fallback) {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function pushTheaterCommand(env, channel, command, payload, source) {
+  const now = Date.now();
+  const result = await env.DB
+    .prepare('INSERT INTO theater_commands (channel, command, payload, source, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(channel, command, JSON.stringify(payload ?? {}), source || 'sarang', now)
+    .run();
+  return {
+    id: Number(result.meta.last_row_id),
+    command,
+    payload: payload ?? {},
+    source: source || 'sarang',
+    ts: now,
+  };
+}
+
+async function theaterCoinDrive(env, channel) {
+  const row = await env.DB
+    .prepare('SELECT coins, prompts, updated_at FROM theater_coin_drive WHERE channel = ?')
+    .bind(channel)
+    .first();
+  if (!row) return { coins: 0, prompts: 0, updatedAt: Date.now() };
+  return {
+    coins: Number(row.coins || 0),
+    prompts: Number(row.prompts || 0),
+    updatedAt: Number(row.updated_at || 0),
+  };
+}
+
+async function addTheaterCoins(env, channel, coins) {
+  const now = Date.now();
+  await env.DB
+    .prepare(
+      `INSERT INTO theater_coin_drive (channel, coins, prompts, updated_at) VALUES (?, ?, 0, ?)
+       ON CONFLICT(channel) DO UPDATE SET coins = coins + excluded.coins, updated_at = excluded.updated_at`,
+    )
+    .bind(channel, Math.max(0, Number(coins) || 0), now)
+    .run();
+}
+
+async function theaterGiftQueue(env, channel) {
+  const { results } = await env.DB
+    .prepare(
+      'SELECT id, username, nickname, avatar, gift_name, diamonds, tier, created_at FROM theater_gift_queue WHERE channel = ? AND served = 0 ORDER BY id LIMIT 100',
+    )
+    .bind(channel)
+    .all();
+  return (results || []).map((row) => ({
+    id: Number(row.id),
+    username: row.username,
+    nickname: row.nickname,
+    avatar: row.avatar,
+    giftName: row.gift_name,
+    diamonds: Number(row.diamonds || 0),
+    tier: Number(row.tier || 1),
+    served: false,
+    ts: Number(row.created_at || 0),
+  }));
+}
+
+async function enqueueTheaterGift(env, channel, body) {
+  const now = Date.now();
+  const diamonds = Math.max(1, Number(body.diamonds ?? 1));
+  const tier = Math.max(1, Number(body.tier ?? (diamonds >= 10 ? 3 : diamonds >= 5 ? 2 : 1)));
+  const username = body.username ?? 'viewer_demo';
+  const nickname = body.nickname ?? '';
+  const avatar = body.avatar ?? '';
+  const giftName = body.giftName ?? 'Simulasi';
+  const result = await env.DB
+    .prepare(
+      'INSERT INTO theater_gift_queue (channel, username, nickname, avatar, gift_name, diamonds, tier, served, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)',
+    )
+    .bind(channel, username, nickname, avatar, giftName, diamonds, tier, now)
+    .run();
+  const item = {
+    id: Number(result.meta.last_row_id),
+    username,
+    nickname,
+    avatar,
+    giftName,
+    diamonds,
+    tier,
+    served: false,
+    ts: now,
+  };
+  await pushTheaterCommand(
+    env,
+    channel,
+    'gift',
+    { tier: item.tier, username, nickname, avatar, giftName, diamonds, queueId: item.id },
+    'sarang',
+  );
+  await addTheaterCoins(env, channel, diamonds);
+  return item;
+}
+
+async function serveTheaterGift(env, channel, id) {
+  const row = await env.DB
+    .prepare(
+      'SELECT id, username, nickname, avatar, gift_name, diamonds, tier, created_at FROM theater_gift_queue WHERE channel = ? AND id = ? AND served = 0',
+    )
+    .bind(channel, Number(id))
+    .first();
+  if (!row) return null;
+  await env.DB
+    .prepare('UPDATE theater_gift_queue SET served = 1 WHERE id = ? AND channel = ?')
+    .bind(row.id, channel)
+    .run();
+  const served = {
+    id: Number(row.id),
+    username: row.username,
+    nickname: row.nickname,
+    avatar: row.avatar,
+    giftName: row.gift_name,
+    diamonds: Number(row.diamonds || 0),
+    tier: Number(row.tier || 1),
+    served: true,
+    ts: Number(row.created_at || 0),
+  };
+  await pushTheaterCommand(
+    env,
+    channel,
+    'serveGift',
+    { id: served.id, tier: served.tier, username: served.username },
+    'sarang',
+  );
+  return served;
+}
+
+async function recordTheaterEvent(env, channel, type, subject, data) {
+  const now = Date.now();
+  const result = await env.DB
+    .prepare('INSERT INTO theater_live_events (channel, type, subject, data, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(channel, type, subject || '', JSON.stringify(data ?? {}), now)
+    .run();
+  return { seq: Number(result.meta.last_row_id), type, subject: subject || '', data: data ?? {}, ts: now };
+}
+
+async function readTheaterState(env, channel) {
+  const row = await env.DB
+    .prepare('SELECT state, updated_at FROM theater_state WHERE channel = ?')
+    .bind(channel)
+    .first();
+  if (!row) return { updatedAt: Date.now() };
+  const state = theaterParseJson(row.state, {});
+  return { ...state, updatedAt: Number(row.updated_at || 0) };
+}
+
+async function mergeTheaterState(env, channel, body) {
+  const incoming = (body && body.state) ?? body ?? {};
+  const current = await readTheaterState(env, channel);
+  const now = Date.now();
+  const next = { ...current, ...incoming, updatedAt: now };
+  delete next.channel;
+  await env.DB
+    .prepare(
+      `INSERT INTO theater_state (channel, state, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(channel) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
+    )
+    .bind(channel, JSON.stringify(next), now)
+    .run();
+  return next;
+}
+
+async function readTheaterBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return {};
+  }
+}
+
+async function handleTheater(request, url, env) {
+  const path = url.pathname;
+  const method = request.method;
+
+  if (path === '/api/health' && method === 'GET') {
+    return jsonBody({
+      ok: true,
+      service: 'sarang-theater',
+      brand: 'lokal',
+      products: 0,
+      themes: 0,
+      uptimeMs: 0,
+      live: { enabled: false, connected: false },
+    });
+  }
+
+  if (path === '/api/capabilities' && method === 'GET') {
+    return jsonBody({ ok: true, theater: true });
+  }
+
+  if (path === '/api/live/status' && method === 'GET') {
+    return jsonBody({
+      ok: true,
+      supported: false,
+      live: {
+        enabled: false,
+        connected: false,
+        reason: 'Connector TikTok tidak aktif di Worker; mode simulasi konsol.',
+      },
+    });
+  }
+
+  const theaterPath =
+    path === '/control' ||
+    path === '/control/state' ||
+    path === '/api/control/state' ||
+    path.startsWith('/api/gift-queue') ||
+    path === '/api/coin-drive/state' ||
+    path === '/api/live-events' ||
+    path === '/api/live/simulate';
+
+  if (!theaterPath) return null;
+
+  try {
+    await ensureSchema(env);
+  } catch (error) {
+    return problem(503, 'database_unavailable', `D1 belum siap: ${error}`);
+  }
+
+  try {
+    if (path === '/control' && method === 'POST') {
+      const body = await readTheaterBody(request);
+      const command = await pushTheaterCommand(
+        env,
+        body.channel ?? 'live',
+        body.command ?? 'chat',
+        body.payload ?? {},
+        body.source ?? 'sarang',
+      );
+      return jsonBody({ ok: true, command });
+    }
+
+    if (path === '/control' && method === 'GET') {
+      const channel = url.searchParams.get('channel') ?? 'live';
+      const since = Number(url.searchParams.get('since') ?? 0);
+      const { results } = await env.DB
+        .prepare(
+          'SELECT id, command, payload, source, created_at FROM theater_commands WHERE channel = ? AND id > ? ORDER BY id LIMIT 200',
+        )
+        .bind(channel, since)
+        .all();
+      const commands = (results || []).map((row) => ({
+        id: Number(row.id),
+        command: row.command,
+        payload: theaterParseJson(row.payload, {}),
+        source: row.source,
+        ts: Number(row.created_at || 0),
+      }));
+      return jsonBody({
+        commands,
+        cursor: commands.length ? commands[commands.length - 1].id : since,
+      });
+    }
+
+    if ((path === '/control/state' || path === '/api/control/state') && method === 'POST') {
+      const body = await readTheaterBody(request);
+      const state = await mergeTheaterState(env, body.channel ?? 'live', body);
+      return jsonBody({ ok: true, state });
+    }
+
+    if ((path === '/control/state' || path === '/api/control/state') && method === 'GET') {
+      return jsonBody(await readTheaterState(env, url.searchParams.get('channel') ?? 'live'));
+    }
+
+    if (path === '/api/gift-queue' && method === 'GET') {
+      const channel = url.searchParams.get('channel') ?? 'live';
+      return jsonBody({ ok: true, channel, items: await theaterGiftQueue(env, channel) });
+    }
+
+    if (path === '/api/gift-queue' && method === 'POST') {
+      const body = await readTheaterBody(request);
+      const item = await enqueueTheaterGift(env, body.channel ?? 'live', body);
+      return jsonBody({ ok: true, item });
+    }
+
+    if (path === '/api/gift-queue/serve' && method === 'POST') {
+      const body = await readTheaterBody(request);
+      const served = await serveTheaterGift(env, body.channel ?? 'live', body.id);
+      if (!served) return jsonBody({ error: 'Antrian tidak ditemukan' }, 404);
+      return jsonBody({ ok: true, served });
+    }
+
+    if (path === '/api/coin-drive/state' && method === 'GET') {
+      const channel = url.searchParams.get('channel') ?? 'live';
+      return jsonBody({ ok: true, ...(await theaterCoinDrive(env, channel)) });
+    }
+
+    if (path === '/api/live-events' && method === 'GET') {
+      const channel = url.searchParams.get('channel') ?? 'live';
+      const since = Number(url.searchParams.get('since') ?? 0);
+      const { results } = await env.DB
+        .prepare(
+          'SELECT seq, type, subject, data, created_at FROM theater_live_events WHERE channel = ? AND seq > ? ORDER BY seq LIMIT 200',
+        )
+        .bind(channel, since)
+        .all();
+      const items = (results || []).map((row) => ({
+        seq: Number(row.seq),
+        type: row.type,
+        subject: row.subject,
+        data: theaterParseJson(row.data, {}),
+        ts: Number(row.created_at || 0),
+      }));
+      return jsonBody({
+        ok: true,
+        channel,
+        items,
+        cursor: items.length ? items[items.length - 1].seq : since,
+      });
+    }
+
+    if (path === '/api/live/simulate' && method === 'POST') {
+      const body = await readTheaterBody(request);
+      const channel = body.channel ?? 'live';
+      const count = Math.max(1, Math.min(10, Number(body.count ?? 5)));
+      const comments = ['kopi dingin', 'marbella', '2', 'QUOTE COFFEE', '1', 'parfum rose', 'EDP', 'QUOTE MARBELLA'];
+      const users = ['viewer_demo', 'sari_live', 'budi_99', 'nina_parfum', 'raka_kopi'];
+      const generated = [];
+      for (let index = 0; index < count; index += 1) {
+        const roll = Math.random();
+        const username = users[Math.floor(Math.random() * users.length)];
+        if (roll < 0.55) {
+          const comment = comments[Math.floor(Math.random() * comments.length)];
+          const event = await recordTheaterEvent(env, channel, 'comment', username, { comment, avatar: '' });
+          await pushTheaterCommand(env, channel, 'chat', { username, comment, avatar: '' }, 'tiktok-mock');
+          generated.push(event);
+        } else if (roll < 0.8) {
+          const giftName = ['Rose', 'Coffee', 'Diamond'][Math.floor(Math.random() * 3)];
+          const diamonds = [1, 5, 10][Math.floor(Math.random() * 3)];
+          const item = await enqueueTheaterGift(env, channel, {
+            username,
+            nickname: username,
+            giftName,
+            diamonds,
+            tier: diamonds >= 10 ? 3 : diamonds >= 5 ? 2 : 1,
+          });
+          const event = await recordTheaterEvent(env, channel, 'gift', username, {
+            giftName,
+            diamonds,
+            tier: item.tier,
+          });
+          generated.push(event);
+        } else {
+          const event = await recordTheaterEvent(env, channel, 'join', username, { message: 'bergabung ke LIVE' });
+          await pushTheaterCommand(env, channel, 'chat', { username, comment: 'halo semua', avatar: '' }, 'tiktok-mock');
+          generated.push(event);
+        }
+      }
+      return jsonBody({ ok: true, channel, count: generated.length, items: generated });
+    }
+
+    return null;
+  } catch (error) {
+    return problem(500, 'theater_error', String(error));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    const theaterResponse = await handleTheater(request, url, env);
+    if (theaterResponse) return theaterResponse;
 
     if (url.pathname === '/healthz') {
       let db = false;
