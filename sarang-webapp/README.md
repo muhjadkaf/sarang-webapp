@@ -143,7 +143,14 @@ panggung (`theater_commands`) > 30 menit, gift yang sudah dilayani
 isolate Worker. Pembersihan tidak pernah menggagalkan request teater.
 
 Connector TikTok nyata, quotation/QR, prompt coin drive, dan start/stop LIVE
-tetap hanya ada di `theater/server` (Node) yang dijalankan di venue.
+tetap hanya ada di `theater/server` (Node) yang dijalankan di venue. Worker
+tidak menjalankan connector dan membalas **404** (`theater_server_only`) untuk
+`/api/quote` (termasuk `/api/quote/<id>`), `/api/namlah-qr`,
+`/api/coin-drive/prompt`, `/api/live/start`, dan `/api/live/stop`.
+
+Aset teater di `web/theater` dan `build/web/theater` dipulihkan dari build
+terakhir (tidak dibangun ulang); `theater/node_modules` tidak ikut repo —
+jalankan `npm install` di `theater/` hanya bila mau build lokal.
 
 ## Jalankan
 

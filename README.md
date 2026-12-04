@@ -25,7 +25,11 @@ manifest deploy ada di dalam folder itu. Dokumen ini hanya penunjuk.
 - **Produksi**: https://sarangku-webapp-860v6t.freebuff.site (published,
   binding D1 `DB` production terpasang).
 - **Teater same-origin**: `/theater/` (panggung 3D) dan `/theater/console`
-  (konsol LIVE).
+  (konsol LIVE). Aset teater di `sarang-webapp/build/web/theater/` dipulihkan
+  dari build terakhir (tidak dibangun ulang). Connector TikTok nyata,
+  `/api/quote`, `/api/namlah-qr`, `/api/coin-drive/prompt`, dan
+  `/api/live/start|stop` hanya ada di `sarang-webapp/theater/server` (Node)
+  di venue; Worker membalas 404 untuk rute itu.
 - **Domain kustom**: https://sarang.lokal.or.id (proyek Cloudflare terpisah;
   skripnya tidak ada di repo ini).
 

@@ -1266,6 +1266,22 @@ async function pruneTheaterData(env, now = Date.now()) {
   }
 }
 
+// Rute yang sengaja hanya ada di `theater/server` (Node) di venue: connector
+// TikTok nyata, quotation/QR, prompt coin drive, dan start/stop LIVE. Worker
+// tidak menjalankan connector apa pun, jadi rute ini dibalas 404 (bukan SPA
+// fallback dan bukan data D1).
+const THEATER_SERVER_ONLY = [
+  '/api/quote',
+  '/api/namlah-qr',
+  '/api/coin-drive/prompt',
+  '/api/live/start',
+  '/api/live/stop',
+];
+
+function isTheaterServerOnly(path) {
+  return THEATER_SERVER_ONLY.some((route) => path === route || path.startsWith(`${route}/`));
+}
+
 async function pushTheaterCommand(env, channel, command, payload, source) {
   const now = Date.now();
   const result = await env.DB
@@ -1440,6 +1456,14 @@ async function readTheaterBody(request) {
 async function handleTheater(request, url, env) {
   const path = url.pathname;
   const method = request.method;
+
+  if (isTheaterServerOnly(path)) {
+    return problem(
+      404,
+      'theater_server_only',
+      'Rute ini hanya ada di theater/server (Node) di venue.',
+    );
+  }
 
   if (path === '/api/health' && method === 'GET') {
     return jsonBody({

@@ -72,6 +72,10 @@ usulan modul Odoo, belum berupa kode.
 | `GET /api/live-events` | Implemented | Feed event live. |
 | `POST /api/live/simulate` | Implemented | Simulasi TikTok LIVE (komentar/gift/join). |
 | `GET /api/live/status` | Implemented | Status connector TikTok (simulasi, tidak aktif). |
+| `GET /api/quote`, `GET /api/quote/<id>` | N/A (Worker 404) | Hanya `theater/server` (Node) di venue; Worker balas `theater_server_only`. |
+| `POST /api/namlah-qr` | N/A (Worker 404) | Pembuatan QR hanya di `theater/server`. |
+| `POST /api/coin-drive/prompt` | N/A (Worker 404) | Prompt coin drive hanya di `theater/server`. |
+| `POST /api/live/start`, `POST /api/live/stop` | N/A (Worker 404) | Start/stop connector hanya di `theater/server`; Worker hanya `simulate` + `status`. |
 | `GET /api/capabilities` | Implemented | Kapabilitas teater. |
 | Retensi D1 teater | Implemented | `theater_commands` > 30 menit, gift terlayani > 6 jam, `theater_live_events` > 24 jam dihapus; pembersihan maksimal sekali per 5 menit per isolate. |
 | Product-to-theater trigger | Implemented | `ProductsScreen` kirim command `product`. |
