@@ -18,6 +18,7 @@ import 'koloni_menu_screen.dart';
 import 'komunitas_menu_screen.dart';
 import 'kurasi_menu_screen.dart';
 import 'live_console_screen.dart';
+import 'live_theater_screen.dart';
 import 'map_screen.dart';
 import 'membership_menu_screen.dart';
 import 'misi_menu_screen.dart';
@@ -175,6 +176,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'pindai_qr' || 'qr' => QrMenuScreen(menu: menu),
       'tracing' => TracingMenuScreen(menu: menu),
       'live_console' => LiveConsoleMenuScreen(menu: menu),
+      'live_theater' => LiveTheaterMenuScreen(menu: menu),
       'theater_editor' => TheaterEditorMenuScreen(menu: menu),
       'validasi' => ValidasiMenuScreen(menu: menu),
       'misi' => MisiMenuScreen(menu: menu),

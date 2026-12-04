@@ -55,6 +55,7 @@ const MENUS = [
   { key: 'cctv', label: 'CCTV Kios', subtitle: 'Pantau kamera kios koloni', category: 'Koloni', icon: 'videocam', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'live_console', label: 'Live Console', subtitle: 'Kontrol theater LOKAL & ALKAFF', category: 'Kurasi', icon: 'movie_filter', roles: [], dedicated: '' },
   { key: 'theater_editor', label: 'Theater Editor', subtitle: 'Editor Scentmod / Theater (admin)', category: 'Kurasi', icon: 'view_in_ar', roles: ['admin'], dedicated: '' },
+  { key: 'live_theater', label: 'Live Theater', subtitle: 'Jalankan TikTok LIVE & kontrol panggung', category: 'Kurasi', icon: 'live_tv', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
@@ -75,6 +76,7 @@ const COLLECTION_ROLES = {
   koloni: { read: [], write: [] },
   qr: { read: [], write: [] },
   theater_editor: { read: [], write: [] },
+  live_theater: { read: ['ratu'], write: ['ratu'] },
   cctv: { read: ['ratu'], write: ['ratu'] },
 };
 
