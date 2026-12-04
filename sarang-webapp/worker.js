@@ -218,7 +218,7 @@ function ensureSchema(env) {
     schemaPromise = (async () => {
       await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
       const defaults = {
-        'odoo.url': env.SARANG_ODOO_URL || '',
+        'odoo.url': env.ODOO_URL || env.SARANG_ODOO_URL || '',
         'odoo.db': '',
         'odoo.user': 'admin',
         'odoo.password': 'admin',
@@ -256,10 +256,28 @@ function ensureSchema(env) {
   return schemaPromise;
 }
 
+/**
+ * Variabel environment Worker (Sites -> Settings -> Secrets) yang mengalahkan
+ * nilai tersimpan di D1 bila diisi: `ODOO_URL`, `ODOO_DB`, `ODOO_USER`,
+ * `ODOO_PASSWORD` (alias lama: `SARANG_ODOO_URL` untuk URL saja). Biarkan
+ * kosong untuk mengelola pengaturan Odoo dari layar Akun aplikasi.
+ */
+function envOdooSettings(env) {
+  return {
+    'odoo.url': env.ODOO_URL || env.SARANG_ODOO_URL || '',
+    'odoo.db': env.ODOO_DB || '',
+    'odoo.user': env.ODOO_USER || '',
+    'odoo.password': env.ODOO_PASSWORD || '',
+  };
+}
+
 async function loadSettings(env) {
   const result = await env.DB.prepare('SELECT key, value FROM settings').all();
   const settings = {};
   for (const row of result.results || []) settings[row.key] = row.value;
+  for (const [key, value] of Object.entries(envOdooSettings(env))) {
+    if (value) settings[key] = value;
+  }
   return settings;
 }
 

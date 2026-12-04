@@ -127,9 +127,22 @@ rm -f build/web/.last_build_id
 ```
 
 Deploy memakai `sites_manifest.json` (environment **preview**). Binding D1 `DB`
-dipasang lewat Sites → Storage; pengaturan Odoo diisi dari layar **Akun**.
-Variabel opsional `SARANG_ODOO_URL` dipakai sebagai URL awal bila diisi di
-Sites → Secrets.
+dipasang lewat Sites → Storage.
+
+Pengaturan Odoo bisa diisi dari dua tempat (Sites → Settings → Secrets lebih
+dulu bila diisi):
+
+| Variabel environment | Isi |
+| --- | --- |
+| `ODOO_URL` | URL Odoo, mis. `https://namlah.lokal.or.id` |
+| `ODOO_DB` | Nama database Odoo (wajib untuk `Session.authenticate`) |
+| `ODOO_USER` | Login akun Odoo yang dipakai Worker |
+| `ODOO_PASSWORD` | Kata sandi akun Odoo itu |
+
+Variabel yang **diisi** mengalahkan nilai di D1; yang kosong tetap memakai
+nilai dari layar **Akun** aplikasi (atau nilai bawaannya). `SARANG_ODOO_URL`
+tetap dikenali sebagai alias `ODOO_URL`. Jangan menaruh kata sandi di repo;
+isi lewat Sites → Secrets atau layar Akun.
 
 ## Produksi & domain kustom
 
