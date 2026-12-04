@@ -223,48 +223,42 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS theater_product_pushes_session_idx ON theater_product_pushes (session_id, pushed_at)`,
 ];
 
-let schemaPromise = null;
+let schemaReady = false;
 
-function ensureSchema(env) {
-  if (!env.DB) return Promise.reject(new Error('Binding D1 `DB` belum terpasang.'));
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
-      await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
-      const defaults = {
-        'odoo.url': env.SARANG_ODOO_URL || '',
-        'odoo.db': '',
-        'odoo.user': 'admin',
-        'odoo.password': 'admin',
-        'odoo.session': '',
-        'odoo.connected': '0',
-        'sync.auto': '1',
-        'sync.last_at': '0',
-        'sync.last_status': 'belum',
-        'sync.last_message': 'Belum pernah sinkron.',
-        'sync.watermark': SYNC_WATERMARK_START,
-        'sync.running': '0',
-      };
-      await env.DB.batch(
-        Object.entries(defaults).map(([key, value]) =>
-          env.DB.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(key, String(value)),
-        ),
-      );
-      const salt = await env.DB.prepare("SELECT value FROM settings WHERE key = 'auth.salt'").first();
-      if (!salt) {
-        const value = randomToken();
-        const hash = await pbkdf2('admin', value);
-        await env.DB.batch([
-          env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.login', 'admin')"),
-          env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.salt', ?)").bind(value),
-          env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
-        ]);
-      }
-    })().catch((error) => {
-      schemaPromise = null;
-      throw error;
-    });
+async function ensureSchema(env) {
+  if (!env.DB) throw new Error('Binding D1 `DB` belum terpasang.');
+  if (schemaReady) return;
+  await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  const defaults = {
+    'odoo.url': env.SARANG_ODOO_URL || '',
+    'odoo.db': '',
+    'odoo.user': 'admin',
+    'odoo.password': 'admin',
+    'odoo.session': '',
+    'odoo.connected': '0',
+    'sync.auto': '1',
+    'sync.last_at': '0',
+    'sync.last_status': 'belum',
+    'sync.last_message': 'Belum pernah sinkron.',
+    'sync.watermark': SYNC_WATERMARK_START,
+    'sync.running': '0',
+  };
+  await env.DB.batch(
+    Object.entries(defaults).map(([key, value]) =>
+      env.DB.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(key, String(value)),
+    ),
+  );
+  const salt = await env.DB.prepare("SELECT value FROM settings WHERE key = 'auth.salt'").first();
+  if (!salt) {
+    const value = randomToken();
+    const hash = await pbkdf2('admin', value);
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.login', 'admin')"),
+      env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.salt', ?)").bind(value),
+      env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
+    ]);
   }
-  return schemaPromise;
+  schemaReady = true;
 }
 
 async function loadSettings(env) {
