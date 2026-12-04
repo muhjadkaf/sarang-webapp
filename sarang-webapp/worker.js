@@ -584,10 +584,10 @@ async function syncNow(env) {
         }
 
         if (odooId) {
-          await odooCall(env, settings, 'ir.attachment', 'write', [[odooId], { name, datas }]);
+          await odooCall(env, settings, 'ir.attachment', 'write', [[odooId], { name, raw: datas }]);
         } else {
           odooId = await odooCall(env, settings, 'ir.attachment', 'create', [
-            { name, datas, mimetype: 'application/json' },
+            { name, raw: datas, mimetype: 'application/json' },
           ]);
         }
 
@@ -630,7 +630,7 @@ async function syncNow(env) {
       'ir.attachment',
       'search_read',
       [[['name', 'like', SYNC_ATTACHMENT_PREFIX], ['write_date', '>', watermark]]],
-      { fields: ['id', 'name', 'datas', 'write_date'], limit: 120, order: 'write_date asc' },
+      { fields: ['id', 'name', 'raw', 'write_date'], limit: 120, order: 'write_date asc' },
     );
     let newest = watermark;
     for (const row of rows || []) {
@@ -643,7 +643,7 @@ async function syncNow(env) {
 
       let data;
       try {
-        data = JSON.parse(base64DecodeText(row.datas || ''));
+        data = JSON.parse(base64DecodeText(row.raw || row.datas || ''));
         if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
       } catch {
         continue;
