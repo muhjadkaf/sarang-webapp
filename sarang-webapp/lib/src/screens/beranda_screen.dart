@@ -10,13 +10,16 @@ import 'cashier_screen.dart';
 import 'catalog_menu_screen.dart';
 import 'collection_screen.dart';
 import 'komunitas_menu_screen.dart';
+import 'kurasi_menu_screen.dart';
 import 'live_console_screen.dart';
 import 'map_screen.dart';
 import 'misi_menu_screen.dart';
+import 'paket_menu_screen.dart';
 import 'qr_menu_screen.dart';
 import 'settings_screen.dart';
 import 'survey_screen.dart';
 import 'theater_editor_screen.dart';
+import 'toko_menu_screen.dart';
 import 'tracing_menu_screen.dart';
 import 'validasi_menu_screen.dart';
 
@@ -163,6 +166,9 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'validasi' => ValidasiMenuScreen(menu: menu),
       'misi' => MisiMenuScreen(menu: menu),
       'komunitas' => KomunitasMenuScreen(menu: menu),
+      'kurasi' => KurasiMenuScreen(menu: menu),
+      'toko' => TokoMenuScreen(menu: menu),
+      'paket' => PaketMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(
