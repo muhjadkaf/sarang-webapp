@@ -12,29 +12,17 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _identifier = TextEditingController();
-  final _password = TextEditingController();
-  final _server = TextEditingController();
+  final _identifier = TextEditingController(text: 'admin');
+  final _password = TextEditingController(text: 'admin');
 
   bool _busy = false;
   bool _obscure = true;
-  bool _showServer = false;
-  bool _seededServer = false;
   String? _error;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_seededServer) return;
-    _seededServer = true;
-    _server.text = AppScope.of(context).client.baseUrl;
-  }
 
   @override
   void dispose() {
     _identifier.dispose();
     _password.dispose();
-    _server.dispose();
     super.dispose();
   }
 
@@ -42,7 +30,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final identifier = _identifier.text.trim();
     final password = _password.text;
     if (identifier.isEmpty || password.isEmpty) {
-      setState(() => _error = 'Identifier dan password wajib diisi.');
+      setState(() => _error = 'Nama pengguna dan kata sandi wajib diisi.');
       return;
     }
     setState(() {
@@ -50,15 +38,11 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
-      await AppScope.of(context).login(
-        identifier: identifier,
-        password: password,
-        baseUrl: _server.text.trim(),
-      );
+      await AppScope.of(context).login(identifier: identifier, password: password);
     } on ApiProblem catch (problem) {
       if (mounted) setState(() => _error = problem.message);
     } catch (error) {
-      if (mounted) setState(() => _error = 'Gagal terhubung ke gateway /v1: $error');
+      if (mounted) setState(() => _error = 'Gagal masuk: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -72,7 +56,7 @@ class _LoginScreenState extends State<LoginScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(28),
@@ -90,7 +74,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       Text('Sarang Semut', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 4),
                       Text(
-                        'Masuk ke koloni dengan token perangkat /v1',
+                        'Cermin data koloni di Freebuff Sites, tersinkron ke Odoo saat server hidup.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
                       ),
@@ -100,7 +84,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         enabled: !_busy,
                         autofillHints: const [AutofillHints.username],
                         textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(labelText: 'Email / Semut-ID / HP', prefixIcon: Icon(Icons.person_outline)),
+                        decoration: const InputDecoration(
+                          labelText: 'Nama pengguna',
+                          prefixIcon: Icon(Icons.person_outline),
+                        ),
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -110,7 +97,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         autofillHints: const [AutofillHints.password],
                         onSubmitted: (_) => _submit(),
                         decoration: InputDecoration(
-                          labelText: 'Password',
+                          labelText: 'Kata sandi',
                           prefixIcon: const Icon(Icons.lock_outline),
                           suffixIcon: IconButton(
                             onPressed: () => setState(() => _obscure = !_obscure),
@@ -118,25 +105,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: _busy ? null : () => setState(() => _showServer = !_showServer),
-                          icon: Icon(_showServer ? Icons.expand_less : Icons.expand_more, size: 18),
-                          label: const Text('Server gateway'),
-                        ),
-                      ),
-                      if (_showServer)
-                        TextField(
-                          controller: _server,
-                          enabled: !_busy,
-                          keyboardType: TextInputType.url,
-                          decoration: const InputDecoration(
-                            labelText: 'Base URL /v1',
-                            hintText: 'Kosongkan untuk origin situs ini',
-                            helperText: 'Diisi hanya bila gateway berada di host lain.',
-                          ),
-                        ),
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         Text(_error!, style: TextStyle(color: scheme.error, fontSize: 13)),
@@ -147,6 +115,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: _busy
                             ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
                             : const Text('Masuk'),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Admin bawaan Odoo: admin / admin. Saat Odoo offline, kredensial terakhir yang berhasil tetap berlaku.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
                       ),
                     ],
                   ),

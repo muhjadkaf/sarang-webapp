@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
-import 'events_screen.dart';
-import 'missions_screen.dart';
-import 'resources_screen.dart';
+import '../format.dart';
+import 'activities_screen.dart';
+import 'beranda_screen.dart';
+import 'cashier_screen.dart';
+import 'map_screen.dart';
 import 'settings_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -17,24 +19,35 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
   static const _pages = <Widget>[
-    MissionsScreen(),
-    ResourcesScreen(),
-    EventsScreen(),
+    BerandaScreen(),
+    MapScreen(),
+    ActivitiesScreen(),
+    CashierScreen(),
     SettingsScreen(),
   ];
 
   static const _destinations = <({IconData icon, IconData selected, String label})>[
-    (icon: Icons.assignment_outlined, selected: Icons.assignment, label: 'Misi'),
-    (icon: Icons.inventory_2_outlined, selected: Icons.inventory_2, label: 'Sumber daya'),
-    (icon: Icons.bolt_outlined, selected: Icons.bolt, label: 'Event'),
+    (icon: Icons.home_outlined, selected: Icons.home, label: 'Beranda'),
+    (icon: Icons.map_outlined, selected: Icons.map, label: 'Peta'),
+    (icon: Icons.view_kanban_outlined, selected: Icons.view_kanban, label: 'Aktivitas'),
+    (icon: Icons.point_of_sale_outlined, selected: Icons.point_of_sale, label: 'Kasir'),
     (icon: Icons.person_outline, selected: Icons.person, label: 'Akun'),
   ];
 
+  Future<void> _sync() async {
+    final state = AppScope.of(context);
+    final report = await state.syncNow();
+    if (!mounted || report == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(report.message)));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final session = AppScope.of(context).session;
-    final colony = session?.colony;
-    final title = colony?.name?.isNotEmpty == true ? colony!.name! : 'Sarang Semut';
+    final state = AppScope.of(context);
+    final snapshot = state.snapshot;
+    final user = state.user;
+    final pending = snapshot?.pending ?? 0;
+    final connected = snapshot?.settings.connected ?? false;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -46,14 +59,43 @@ class _HomeShellState extends State<HomeShell> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                if (colony != null)
-                  Text(
-                    'Koloni ${colony.code}',
-                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  ),
+                const Text('Sarang Semut'),
+                Text(
+                  [
+                    if (user != null) user.displayName,
+                    if (user != null) roleLabel(user.role),
+                    if (snapshot != null)
+                      snapshot.settings.connected ? 'Odoo hidup' : 'Mode luring',
+                  ].join(' · '),
+                  style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ),
               ],
             ),
+            actions: [
+              if (pending > 0)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Center(
+                    child: Chip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: Icon(
+                        Icons.cloud_upload_outlined,
+                        size: 15,
+                        color: Theme.of(context).colorScheme.tertiary,
+                      ),
+                      label: Text('$pending'),
+                    ),
+                  ),
+                ),
+              IconButton(
+                tooltip: connected ? 'Sinkronkan ke Odoo' : 'Coba hubungi Odoo',
+                onPressed: state.syncing ? null : _sync,
+                icon: state.syncing
+                    ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(connected ? Icons.sync : Icons.sync_problem),
+              ),
+              const SizedBox(width: 4),
+            ],
           ),
           body: wide
               ? Row(

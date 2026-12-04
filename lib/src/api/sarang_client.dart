@@ -114,6 +114,188 @@ class SarangClient {
     );
   }
 
+  /// Generate kode QR untuk sebuah subjek (misi/sumber daya/koloni).
+  Future<String> generateQr({required String subject, String kind = 'generic'}) async {
+    final body = await _post('/v1/qr/generate', {'subject': subject, 'kind': kind});
+    return '${body['code'] ?? body['id'] ?? ''}';
+  }
+
+  /// Verifikasi kode QR dan kembalikan ringkasan subjeknya.
+  Future<String> verifyQr(String code) async {
+    final body = await _post('/v1/qr/verify', {'code': code});
+    return '${body['subject'] ?? body['detail'] ?? 'valid'}';
+  }
+
+  /// Daftar produk dari katalog Odoo (paginasi cursor).
+  Future<Page<Product>> products({
+    String? query,
+    String? category,
+    int limit = 50,
+    String? cursor,
+  }) async {
+    final body = await _get('/v1/products', {
+      if (query != null && query.isNotEmpty) 'q': query,
+      if (category != null && category.isNotEmpty) 'category': category,
+      'limit': '$limit',
+      if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+    });
+    return Page<Product>(
+      items: _items(body).map(Product.fromJson).toList(),
+      nextCursor: _nextCursor(body),
+    );
+  }
+
+  /// Detail satu produk.
+  Future<Product> product(int id) async {
+    final body = await _get('/v1/products/$id');
+    return Product.fromJson(body);
+  }
+
+  /// Daftar teater koloni.
+  Future<List<Theater>> theaters() async {
+    final response = await _get('/v1/theaters');
+    // endpoint mengembalikan array langsung (bukan {items}); _decode hanya Map,
+    // jadi baca 'items' bila ada, fallback ke daftar kosong.
+    final items = (response['items'] as List?) ?? const [];
+    return items.whereType<Map>().map((m) => Theater.fromJson(Map<String, dynamic>.from(m))).toList();
+  }
+
+  /// Detail teater.
+  Future<Map<String, dynamic>> theaterDetail(String slug) async =>
+      await _get('/v1/theaters/$slug');
+
+  /// Adegan teater.
+  Future<List<dynamic>> theaterScenes(String slug) async {
+    final body = await _get('/v1/theaters/$slug/scenes');
+    if (body['items'] is List) return body['items'] as List;
+    return const [];
+  }
+
+  /// Ubah status live teater.
+  Future<Map<String, dynamic>> theaterLive(String slug, Map<String, dynamic> payload) async =>
+      await _post('/v1/theaters/$slug/live', payload);
+
+  // --------------------------------------------------------------------- //
+  // Theater live console (mock gateway / Worker in-memory)
+
+  Future<Map<String, dynamic>> theaterControlPush({
+    String channel = 'live',
+    required String command,
+    Map<String, dynamic> payload = const {},
+    String source = 'sarang',
+  }) async =>
+      await _post('/control', {
+        'channel': channel,
+        'command': command,
+        'payload': payload,
+        'source': source,
+      });
+
+  Future<Map<String, dynamic>> theaterControlPoll({
+    String channel = 'live',
+    int since = 0,
+  }) async =>
+      await _get('/control', {'channel': channel, 'since': '$since'});
+
+  Future<Map<String, dynamic>> theaterControlStateGet({String channel = 'live'}) async =>
+      await _get('/control/state', {'channel': channel});
+
+  Future<Map<String, dynamic>> theaterControlStatePost({
+    String channel = 'live',
+    required Map<String, dynamic> state,
+  }) async =>
+      await _post('/control/state', {'channel': channel, 'state': state});
+
+  Future<Map<String, dynamic>> giftQueueGet({String channel = 'live'}) async =>
+      await _get('/api/gift-queue', {'channel': channel});
+
+  Future<Map<String, dynamic>> giftQueueEnqueue({
+    String channel = 'live',
+    required String username,
+    String giftName = 'Simulasi',
+    int diamonds = 1,
+    int tier = 1,
+  }) async =>
+      await _post('/api/gift-queue', {
+        'channel': channel,
+        'username': username,
+        'giftName': giftName,
+        'diamonds': diamonds,
+        'tier': tier,
+      });
+
+  Future<Map<String, dynamic>> giftQueueServe({
+    String channel = 'live',
+    required int id,
+  }) async =>
+      await _post('/api/gift-queue/serve', {'channel': channel, 'id': id});
+
+  Future<Map<String, dynamic>> coinDriveState({String channel = 'live'}) async =>
+      await _get('/api/coin-drive/state', {'channel': channel});
+
+  Future<Map<String, dynamic>> liveEvents({
+    String channel = 'live',
+    int since = 0,
+  }) async =>
+      await _get('/api/live-events', {'channel': channel, 'since': '$since'});
+
+  Future<Map<String, dynamic>> liveStatus() async => await _get('/api/live/status');
+
+  /// Simulasi event TikTok LIVE (mock) untuk menguji alur penjualan teater.
+  Future<Map<String, dynamic>> simulateLive({String channel = 'live', int count = 5}) async =>
+      await _post('/api/live/simulate', {'channel': channel, 'count': count});
+
+  Future<Map<String, dynamic>> theaterHealth() async => await _get('/api/health');
+
+  // --------------------------------------------------------------------- //
+  // Persisted theater live sessions
+
+  Future<Map<String, dynamic>> theaterSessionCreate({
+    String channel = 'live',
+    String? name,
+    String? brand,
+    String state = 'draft',
+    String? tiktokUsername,
+  }) async =>
+      await _post('/api/theater/sessions', {
+        'channel': channel,
+        if (name != null) 'name': name,
+        if (brand != null) 'brand': brand,
+        'state': state,
+        if (tiktokUsername != null) 'tiktokUsername': tiktokUsername,
+      });
+
+  Future<Map<String, dynamic>> theaterSessionCurrent({String channel = 'live'}) async =>
+      await _get('/api/theater/sessions/current', {'channel': channel});
+
+  Future<Map<String, dynamic>> theaterSessionGet(String id) async =>
+      await _get('/api/theater/sessions/$id');
+
+  Future<Map<String, dynamic>> theaterSessionUpdate(
+    String id, {
+    String? state,
+    String? hostStatus,
+    Map<String, dynamic>? currentProduct,
+    int? giftCount,
+    int? diamondCount,
+  }) async =>
+      await _patch('/api/theater/sessions/$id', {
+        if (state != null) 'state': state,
+        if (hostStatus != null) 'hostStatus': hostStatus,
+        if (currentProduct != null) 'currentProduct': currentProduct,
+        if (giftCount != null) 'giftCount': giftCount,
+        if (diamondCount != null) 'diamondCount': diamondCount,
+      });
+
+  Future<Map<String, dynamic>> theaterSessionEnd(String id) async =>
+      await _post('/api/theater/sessions/$id/end', const {});
+
+  Future<Map<String, dynamic>> theaterSessionPushProduct(
+    String id, {
+    required Map<String, dynamic> product,
+  }) async =>
+      await _post('/api/theater/sessions/$id/products', {'product': product});
+
   /// Cabut token di server (best-effort).
   Future<void> revoke() async {
     final token = _token;
@@ -130,6 +312,19 @@ class SarangClient {
   void close() => _http.close();
 
   // --------------------------------------------------------------------- //
+
+  Future<Map<String, dynamic>> _patch(String path, Map<String, dynamic> body) async {
+    Future<Map<String, dynamic>> send(String? token) async {
+      final request = http.Request('PATCH', _uri(path, null))
+        ..headers.addAll({..._headers(token), 'content-type': 'application/json'})
+        ..body = jsonEncode(body);
+      final streamed = await _http.send(request);
+      final response = await http.Response.fromStream(streamed);
+      return _decode(response);
+    }
+
+    return hasToken ? _withAuth(send) : send(_token);
+  }
 
   Future<Map<String, dynamic>> _get(String path, [Map<String, String>? query]) =>
       _withAuth((token) async {
@@ -210,6 +405,7 @@ class SarangClient {
       try {
         final decoded = jsonDecode(response.body);
         if (decoded is Map) body = Map<String, dynamic>.from(decoded);
+        if (decoded is List) body = {'items': decoded};
       } catch (_) {
         /* isi bukan JSON — dilaporkan sebagai galat di bawah */
       }

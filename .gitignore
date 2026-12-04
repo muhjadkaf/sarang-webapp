@@ -63,3 +63,11 @@ app.*.map.json
 /android/app/release
 >>>> Widget Preview
 .widget_preview/
+
+# Theater dependencies/build output
+/theater/node_modules/
+/theater/dist/
+/theater/.vite/
+
+# Local screenshots
+/*.png

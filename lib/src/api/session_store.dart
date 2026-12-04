@@ -1,49 +1,22 @@
-import 'dart:convert';
-
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'models.dart';
-
-/// Penyimpanan sesi di perangkat (localStorage di web).
+/// Penyimpanan token sesi di perangkat (localStorage di web).
 class SessionStore {
-  static const _sessionKey = 'sarang.session.v1';
-  static const _baseUrlKey = 'sarang.baseUrl.v1';
+  static const _tokenKey = 'sarang.token.v2';
 
-  Future<String> loadBaseUrl() async {
+  Future<String?> loadToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_baseUrlKey) ?? '';
+    final token = prefs.getString(_tokenKey);
+    return token == null || token.isEmpty ? null : token;
   }
 
-  Future<void> saveBaseUrl(String baseUrl) async {
+  Future<void> saveToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
-    if (baseUrl.trim().isEmpty) {
-      await prefs.remove(_baseUrlKey);
-    } else {
-      await prefs.setString(_baseUrlKey, baseUrl.trim());
-    }
-  }
-
-  Future<Session?> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_sessionKey);
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return null;
-      final session = Session.fromJson(Map<String, dynamic>.from(decoded));
-      return session.token.isEmpty ? null : session;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> save(Session session) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_sessionKey, jsonEncode(session.toJson()));
+    await prefs.setString(_tokenKey, token);
   }
 
   Future<void> clear() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_sessionKey);
+    await prefs.remove(_tokenKey);
   }
 }

@@ -29,23 +29,22 @@ class _SarangWebAppState extends State<SarangWebApp> {
 
   @override
   Widget build(BuildContext context) {
-    return AppScope(
-      state: _state,
-      child: MaterialApp(
-        title: 'Sarang Semut',
-        debugShowCheckedModeBanner: false,
-        theme: buildTheme(Brightness.light),
-        darkTheme: buildTheme(Brightness.dark),
-        home: AnimatedBuilder(
-          animation: _state,
-          builder: (context, _) {
-            if (_state.restoring) {
-              return const Scaffold(body: Center(child: CircularProgressIndicator()));
-            }
-            return _state.signedIn ? const HomeShell() : const LoginScreen();
-          },
-        ),
-      ),
+    return AnimatedBuilder(
+      animation: _state,
+      builder: (context, _) {
+        return AppScope(
+          state: _state,
+          child: MaterialApp(
+            title: 'Sarang Semut',
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(_state.theme, Brightness.light),
+            darkTheme: buildTheme(_state.theme, Brightness.dark),
+            home: _state.restoring
+                ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+                : (_state.signedIn ? const HomeShell() : const LoginScreen()),
+          ),
+        );
+      },
     );
   }
 }
