@@ -67,13 +67,30 @@ const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk']);
 const COLLECTION_ROLES = {
   survey: { read: ['surveyor', 'ratu'], write: ['surveyor'] },
   validasi: { read: ['ratu'], write: ['ratu'] },
+  kurasi: { read: ['ratu'], write: ['ratu'] },
+  toko: { read: ['ratu'], write: ['ratu'] },
+  wa_log: { read: ['ratu'], write: ['ratu'] },
+  authenticator: { read: ['ratu'], write: ['ratu'] },
+  jejaring: { read: ['ratu'], write: ['ratu'] },
+  koloni: { read: [], write: [] },
+  qr: { read: [], write: [] },
+  theater_editor: { read: [], write: [] },
+  cctv: { read: ['ratu'], write: ['ratu'] },
 };
+
+function menuForCollection(collection) {
+  return MENUS.find((menu) => menu.key === collection) || null;
+}
 
 function canUseCollection(role, collection, mode = 'read') {
   if (role === 'admin') return true;
+  if (!COLLECTIONS.has(collection)) return false;
   const rules = COLLECTION_ROLES[collection];
-  if (!rules) return true;
-  return (rules[mode] || []).includes(role);
+  if (rules) return (rules[mode] || []).includes(role);
+  // Koleksi tanpa aturan eksplisit: ikuti peran menu (kosong = terbuka untuk semua).
+  const menu = menuForCollection(collection);
+  if (!menu || !Array.isArray(menu.roles) || !menu.roles.length) return true;
+  return menu.roles.includes(role);
 }
 
 function menusForRole(role) {
@@ -985,17 +1002,16 @@ async function handleRecords(request, env, url) {
 
   if (request.method === 'GET') {
     const collection = String(url.searchParams.get('collection') || '').trim();
-    if (collection && !COLLECTIONS.has(collection)) return problem(400, 'unknown_collection', 'Koleksi tidak dikenal.');
-    if (collection && !canUseCollection(session.role, collection)) {
+    if (!collection) return problem(400, 'missing_collection', 'Parameter collection wajib diisi.');
+    if (!COLLECTIONS.has(collection)) return problem(400, 'unknown_collection', 'Koleksi tidak dikenal.');
+    if (!canUseCollection(session.role, collection)) {
       return problem(403, 'forbidden', 'Peran Anda tidak boleh membuka koleksi ini.');
     }
-    const rows = collection
-      ? await env.DB.prepare(
-          'SELECT * FROM records WHERE deleted = 0 AND collection = ? ORDER BY updated_at DESC LIMIT 300',
-        )
-          .bind(collection)
-          .all()
-      : await env.DB.prepare('SELECT * FROM records WHERE deleted = 0 ORDER BY updated_at DESC LIMIT 300').all();
+    const rows = await env.DB.prepare(
+      'SELECT * FROM records WHERE deleted = 0 AND collection = ? ORDER BY updated_at DESC LIMIT 300',
+    )
+      .bind(collection)
+      .all();
     return jsonBody({ items: (rows.results || []).map(recordFromRow) });
   }
 
@@ -1026,6 +1042,9 @@ async function handleRecords(request, env, url) {
       : null;
     if (existing && existing.collection !== collection) {
       return problem(409, 'collection_mismatch', 'Koleksi catatan tidak cocok.');
+    }
+    if (existing && !canUseCollection(session.role, existing.collection, 'write')) {
+      return problem(403, 'forbidden', 'Peran Anda tidak boleh mengubah catatan ini.');
     }
 
     const row = await writeRecord(env, { id, collection, data });
@@ -1212,4 +1231,14 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
+};
+
+export {
+  MENUS,
+  COLLECTIONS,
+  COLLECTION_ROLES,
+  canUseCollection,
+  handleRecords,
+  handleDelete,
+  menusForRole,
 };
