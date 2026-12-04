@@ -10,17 +10,21 @@ import 'authenticator_menu_screen.dart';
 import 'barang_bekas_menu_screen.dart';
 import 'cashier_screen.dart';
 import 'catalog_menu_screen.dart';
+import 'cctv_menu_screen.dart';
 import 'collection_screen.dart';
 import 'ewallet_menu_screen.dart';
 import 'jejaring_menu_screen.dart';
+import 'koloni_menu_screen.dart';
 import 'komunitas_menu_screen.dart';
 import 'kurasi_menu_screen.dart';
 import 'live_console_screen.dart';
 import 'map_screen.dart';
+import 'membership_menu_screen.dart';
 import 'misi_menu_screen.dart';
 import 'ojek_menu_screen.dart';
 import 'paket_menu_screen.dart';
 import 'peta_trip_menu_screen.dart';
+import 'pustaka_menu_screen.dart';
 import 'qr_menu_screen.dart';
 import 'settings_screen.dart';
 import 'survey_screen.dart';
@@ -187,6 +191,10 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'wa_log' => WALogMenuScreen(menu: menu),
       'authenticator' => AuthenticatorMenuScreen(menu: menu),
       'jejaring' => JejaringMenuScreen(menu: menu),
+      'koloni' => KoloniMenuScreen(menu: menu),
+      'membership' => MembershipMenuScreen(menu: menu),
+      'pustaka' => PustakaMenuScreen(menu: menu),
+      'cctv' => CCTVMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(
