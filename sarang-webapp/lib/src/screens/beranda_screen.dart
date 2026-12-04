@@ -14,13 +14,16 @@ import 'kurasi_menu_screen.dart';
 import 'live_console_screen.dart';
 import 'map_screen.dart';
 import 'misi_menu_screen.dart';
+import 'ojek_menu_screen.dart';
 import 'paket_menu_screen.dart';
+import 'peta_trip_menu_screen.dart';
 import 'qr_menu_screen.dart';
 import 'settings_screen.dart';
 import 'survey_screen.dart';
 import 'theater_editor_screen.dart';
 import 'toko_menu_screen.dart';
 import 'tracing_menu_screen.dart';
+import 'transportasi_menu_screen.dart';
 import 'validasi_menu_screen.dart';
 
 /// Beranda: semua menu Namlah, status sinkron Odoo, dan angka ringkas cermin.
@@ -169,6 +172,9 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'kurasi' => KurasiMenuScreen(menu: menu),
       'toko' => TokoMenuScreen(menu: menu),
       'paket' => PaketMenuScreen(menu: menu),
+      'transportasi' => TransportasiMenuScreen(menu: menu),
+      'ojek' => OjekMenuScreen(menu: menu),
+      'peta_trip' => PetaTripMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(
