@@ -1234,6 +1234,38 @@ function theaterParseJson(raw, fallback) {
   }
 }
 
+// Retensi tabel teater di D1. Tanpa pembersihan, `theater_commands`,
+// `theater_gift_queue` (baris yang sudah dilayani), dan `theater_live_events`
+// tumbuh terus. Baris yang sudah tidak dipakai dihapus paling banyak sekali
+// per 5 menit per isolate; kegagalan D1 diabaikan agar API teater tetap jalan.
+const THEATER_RETENTION = {
+  commandsMs: 30 * 60 * 1000,
+  servedGiftsMs: 6 * 60 * 60 * 1000,
+  liveEventsMs: 24 * 60 * 60 * 1000,
+  pruneEveryMs: 5 * 60 * 1000,
+};
+let theaterPrunedAt = 0;
+
+async function pruneTheaterData(env, now = Date.now()) {
+  if (now - theaterPrunedAt < THEATER_RETENTION.pruneEveryMs) return;
+  theaterPrunedAt = now;
+  try {
+    await env.DB.batch([
+      env.DB
+        .prepare('DELETE FROM theater_commands WHERE created_at < ?')
+        .bind(now - THEATER_RETENTION.commandsMs),
+      env.DB
+        .prepare('DELETE FROM theater_gift_queue WHERE served = 1 AND created_at < ?')
+        .bind(now - THEATER_RETENTION.servedGiftsMs),
+      env.DB
+        .prepare('DELETE FROM theater_live_events WHERE created_at < ?')
+        .bind(now - THEATER_RETENTION.liveEventsMs),
+    ]);
+  } catch {
+    // Jangan sampai pembersihan menggagalkan request teater.
+  }
+}
+
 async function pushTheaterCommand(env, channel, command, payload, source) {
   const now = Date.now();
   const result = await env.DB
@@ -1450,6 +1482,7 @@ async function handleTheater(request, url, env) {
 
   try {
     await ensureSchema(env);
+    await pruneTheaterData(env);
   } catch (error) {
     return problem(503, 'database_unavailable', `D1 belum siap: ${error}`);
   }

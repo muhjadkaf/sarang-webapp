@@ -136,6 +136,12 @@ tetap sinkron antar-request tanpa backend Node:
 | `GET /api/live/status` | status connector (nonaktif di Worker) |
 | `GET /api/capabilities` | kapabilitas teater |
 
+Tabel teater di D1 dibersihkan otomatis agar tidak tumbuh terus: perintah
+panggung (`theater_commands`) > 30 menit, gift yang sudah dilayani
+(`theater_gift_queue`, `served = 1`) > 6 jam, dan event LIVE
+(`theater_live_events`) > 24 jam dihapus, paling banyak sekali per 5 menit per
+isolate Worker. Pembersihan tidak pernah menggagalkan request teater.
+
 Connector TikTok nyata, quotation/QR, prompt coin drive, dan start/stop LIVE
 tetap hanya ada di `theater/server` (Node) yang dijalankan di venue.
 
@@ -175,7 +181,7 @@ isi lewat Sites → Secrets atau layar Akun.
 
 ## Produksi & domain kustom
 
-- **Produksi**: https://sarang-semut-webapp-p35x0b.freebuff.site (published,
+- **Produksi**: https://sarangku-webapp-860v6t.freebuff.site (published,
   D1 production terpasang).
 - **Domain kustom**: https://sarang.lokal.or.id — Workers Custom Domain di akun
   Cloudflare pemilik (`sarang-webapp-proxy`) yang mem-proxy ke situs produksi.

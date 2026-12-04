@@ -1,5 +1,11 @@
 # Sarang Semut Integrated Module Structure
 
+> **Status:** dokumen ini adalah *usulan* struktur modul Odoo; belum ada kode
+> modul di repo ini. Implementasi yang berjalan ada di app
+> [`sarang-webapp/`](sarang-webapp/README.md) — Flutter web + Worker +
+> D1 (termasuk teater same-origin `/theater/`). Kontrak endpoint yang
+> benar-benar dipakai dicatat di [`PARITY.md`](PARITY.md).
+
 ## 📦 Arsitehturan Modul Sarang Semut (Recommended)
 
 ### Root Directory Struktur

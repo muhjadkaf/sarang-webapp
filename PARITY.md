@@ -3,6 +3,13 @@
 Status: **Implemented** = tersedia di Worker/Flutter client. **N/A** = tidak
 berlaku/tdak diimplementasikan dengan alasan.
 
+Implementasi yang berjalan ada di app [`sarang-webapp/`](sarang-webapp/README.md):
+Flutter di `sarang-webapp/lib/`, Worker di `sarang-webapp/worker.js`, teater di
+`sarang-webapp/theater/` (aset same-origin di `sarang-webapp/build/web/theater/`),
+manifest deploy `sarang-webapp/sites_manifest.json`. Dokumen
+[`sarang-semut-module-structure.md`](sarang-semut-module-structure.md) hanyalah
+usulan modul Odoo, belum berupa kode.
+
 ## 1. Worker `/api/*` (cermin D1 + Odoo)
 
 | Endpoint/Konsep | Status | Catatan |
@@ -66,6 +73,7 @@ berlaku/tdak diimplementasikan dengan alasan.
 | `POST /api/live/simulate` | Implemented | Simulasi TikTok LIVE (komentar/gift/join). |
 | `GET /api/live/status` | Implemented | Status connector TikTok (simulasi, tidak aktif). |
 | `GET /api/capabilities` | Implemented | Kapabilitas teater. |
+| Retensi D1 teater | Implemented | `theater_commands` > 30 menit, gift terlayani > 6 jam, `theater_live_events` > 24 jam dihapus; pembersihan maksimal sekali per 5 menit per isolate. |
 | Product-to-theater trigger | Implemented | `ProductsScreen` kirim command `product`. |
 | QR screen | Implemented | Generate/verifikasi QR `/v1/qr/*`. |
 | Editor teater penuh (WebGL) | Implemented (eksternal) | Editor ada di app Vite `theater/`; Flutter menanamkannya via iframe. |
@@ -87,7 +95,7 @@ berlaku/tdak diimplementasikan dengan alasan.
 
 | Item | Status | Catatan |
 | --- | --- | --- |
-| Freebuff Sites preview & production | Implemented | Deployed; healthz `db:true`. |
+| Freebuff Sites preview & production | Implemented | Produksi https://sarangku-webapp-860v6t.freebuff.site (published); healthz `db:true`. |
 | Custom domain `sarang.lokal.or.id` | N/A (manual) | Harus dikonfigurasi di panel Freebuff Sites/Cloudflare. |
 | Demo mode mock-token | Implemented (gated) | Aktif hanya jika `DEMO_MODE=true` atau alternatifnya. |
 
