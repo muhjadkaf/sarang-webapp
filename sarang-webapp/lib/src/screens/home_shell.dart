@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app.dart';
 import '../format.dart';
 import 'activities_screen.dart';
 import 'beranda_screen.dart';
+import 'panduan_screen.dart';
 import 'cashier_screen.dart';
 import 'map_screen.dart';
 import 'settings_screen.dart';
@@ -17,6 +19,47 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+  bool _onboardingChecked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcome());
+  }
+
+  Future<void> _maybeShowWelcome() async {
+    if (_onboardingChecked || !mounted) return;
+    _onboardingChecked = true;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('sarang.onboarding.seen') == true) return;
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Selamat datang di Sarang Semut'),
+        content: const Text(
+          'Ini adalah panduan singkat. Ketuk ikon bantuan (tanda tanya) di kanan atas '
+          'kapan saja untuk melihat daftar menu, peran akses, dan cara sinkronisasi.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Nanti'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const PanduanScreen()),
+              );
+            },
+            child: const Text('Lihat panduan'),
+          ),
+        ],
+      ),
+    );
+    await prefs.setBool('sarang.onboarding.seen', true);
+  }
 
   static const _pages = <Widget>[
     BerandaScreen(),
@@ -93,6 +136,13 @@ class _HomeShellState extends State<HomeShell> {
                 icon: state.syncing
                     ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : Icon(connected ? Icons.sync : Icons.sync_problem),
+              ),
+              IconButton(
+                tooltip: 'Panduan & bantuan',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const PanduanScreen()),
+                ),
+                icon: const Icon(Icons.help_outline),
               ),
               const SizedBox(width: 4),
             ],
