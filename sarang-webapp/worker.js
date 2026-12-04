@@ -450,6 +450,10 @@ const ROLE_GROUPS = new Map([
   ['sarang semut: kurir', 'semut'],
   ['settings', 'admin'],
   ['access rights', 'admin'],
+  // Odoo 19/20 mengganti nama grup sistem menjadi "Administrator".
+  ['administrator', 'admin'],
+  ['role / administrator', 'admin'],
+  ['erp manager', 'admin'],
 ]);
 
 const ROLE_PRECEDENCE = ['surveyor', 'ratu', 'kasir', 'admin', 'semut'];
