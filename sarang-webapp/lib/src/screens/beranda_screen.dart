@@ -7,10 +7,15 @@ import '../widgets/menu_icon.dart';
 import '../widgets/status_views.dart';
 import 'activities_screen.dart';
 import 'cashier_screen.dart';
+import 'catalog_menu_screen.dart';
 import 'collection_screen.dart';
+import 'live_console_screen.dart';
 import 'map_screen.dart';
+import 'qr_menu_screen.dart';
 import 'settings_screen.dart';
 import 'survey_screen.dart';
+import 'theater_editor_screen.dart';
+import 'tracing_menu_screen.dart';
 
 /// Beranda: semua menu Namlah, status sinkron Odoo, dan angka ringkas cermin.
 class BerandaScreen extends StatefulWidget {
@@ -141,12 +146,17 @@ class _BerandaScreenState extends State<BerandaScreen> {
   }
 
   void _pushMenu(BuildContext context, MenuEntry menu) {
-    final Widget page = switch (menu.dedicated) {
+    final Widget page = switch (menu.key) {
       'peta' => const MapScreen(),
       'aktivitas' => const ActivitiesScreen(),
       'kasir' => const CashierScreen(),
       'survey' => const SurveyScreen(),
       'akun' => const SettingsScreen(),
+      'katalog' || 'jastip' => CatalogMenuScreen(menu: menu),
+      'pindai_qr' || 'qr' => QrMenuScreen(menu: menu),
+      'tracing' => TracingMenuScreen(menu: menu),
+      'live_console' => LiveConsoleMenuScreen(menu: menu),
+      'theater_editor' => TheaterEditorMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(

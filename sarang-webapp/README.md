@@ -41,8 +41,12 @@ Membership, Pustaka, CCTV Kios, Live Console, Theater Editor, dan Akun Saya.
 
 Menu dengan layar khusus: **Peta** (titik + kanvas), **Aktivitas** (kanban),
 **Kasir** (produk, keranjang, struk), **Survey** (survei produk UMKM untuk
-peran surveyor), dan **Akun** (pengaturan Odoo). Menu lain memakai layar
-koleksi generik dengan judul, catatan, status, jumlah, dan tempat.
+peran surveyor), **Katalog Koloni/Jastip** (kartu produk, kategori, harga),
+**QR Namlah** (kode + salin + aktif/nonaktif), **Pindai QR** (periksa kode
+terhadap QR & tracing), **Tracing** (serial & pemilik unit), **Live Console**
+(antrean perintah teater), **Theater Editor** (rancangan adegan), dan **Akun**
+(pengaturan Odoo). Menu lain memakai layar koleksi generik dengan judul,
+catatan, status, jumlah, dan tempat.
 
 ### Surveyor
 
