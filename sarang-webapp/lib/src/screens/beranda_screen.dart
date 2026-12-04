@@ -6,9 +6,11 @@ import '../format.dart';
 import '../widgets/menu_icon.dart';
 import '../widgets/status_views.dart';
 import 'activities_screen.dart';
+import 'barang_bekas_menu_screen.dart';
 import 'cashier_screen.dart';
 import 'catalog_menu_screen.dart';
 import 'collection_screen.dart';
+import 'ewallet_menu_screen.dart';
 import 'komunitas_menu_screen.dart';
 import 'kurasi_menu_screen.dart';
 import 'live_console_screen.dart';
@@ -21,6 +23,7 @@ import 'qr_menu_screen.dart';
 import 'settings_screen.dart';
 import 'survey_screen.dart';
 import 'theater_editor_screen.dart';
+import 'tiket_kereta_menu_screen.dart';
 import 'toko_menu_screen.dart';
 import 'tracing_menu_screen.dart';
 import 'transportasi_menu_screen.dart';
@@ -175,6 +178,9 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'transportasi' => TransportasiMenuScreen(menu: menu),
       'ojek' => OjekMenuScreen(menu: menu),
       'peta_trip' => PetaTripMenuScreen(menu: menu),
+      'ewallet' => EWalletMenuScreen(menu: menu),
+      'barang_bekas' => BarangBekasMenuScreen(menu: menu),
+      'tiket_kereta' => TiketKeretaMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(
