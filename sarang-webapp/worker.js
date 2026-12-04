@@ -457,8 +457,15 @@ const ROLE_PRECEDENCE = ['surveyor', 'ratu', 'kasir', 'admin', 'semut'];
 /** Peran webapp dari nama grup Odoo pengguna (best-effort; gagal = semut). */
 async function odooRole(env, settings, uid) {
   try {
-    const users = await odooCall(env, settings, 'res.users', 'read', [[uid], ['groups_id']]);
-    const ids = Array.isArray(users) && users.length ? users[0].groups_id || [] : [];
+    // Odoo 20 memakai `group_ids`; versi lama memakai `groups_id`.
+    let ids = [];
+    try {
+      const users = await odooCall(env, settings, 'res.users', 'read', [[uid], ['group_ids']]);
+      ids = Array.isArray(users) && users.length ? users[0].group_ids || [] : [];
+    } catch {
+      const users = await odooCall(env, settings, 'res.users', 'read', [[uid], ['groups_id']]);
+      ids = Array.isArray(users) && users.length ? users[0].groups_id || [] : [];
+    }
     if (!ids.length) return 'semut';
     const groups = await odooCall(env, settings, 'res.groups', 'read', [ids, ['name']]);
     const found = new Set();
