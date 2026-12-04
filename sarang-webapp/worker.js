@@ -375,6 +375,11 @@ async function odooLogin(env, settings, credentials = {}) {
   try {
     payload = JSON.parse(text);
   } catch {
+    // Cloudflare 502/503/504/530 berarti origin Odoo mati, bukan penolakan
+    // kredensial: perlakukan sebagai luring supaya hash terakhir dipakai.
+    if (response.status >= 500) {
+      return { ok: false, offline: true, message: `Odoo tidak bisa dihubungi (HTTP ${response.status}).` };
+    }
     return { ok: false, message: `Odoo menjawab bukan JSON (HTTP ${response.status}).` };
   }
   if (payload.error) {
