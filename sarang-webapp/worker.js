@@ -330,7 +330,7 @@ async function odooListDatabases(origin) {
   }
 }
 
-async function odooLogin(env, settings) {
+async function odooLogin(env, settings, credentials = {}) {
   const origin = normalizeOrigin(settings['odoo.url']);
   if (!origin) return { ok: false, message: 'URL Odoo belum diisi di layar Akun.' };
 
@@ -354,8 +354,8 @@ async function odooLogin(env, settings) {
   }
 
   const params = {
-    login: settings['odoo.user'] || 'admin',
-    password: settings['odoo.password'] || '',
+    login: credentials.login || settings['odoo.user'] || 'admin',
+    password: credentials.password !== undefined ? credentials.password : settings['odoo.password'] || '',
   };
   if (database) params.db = database;
 
@@ -367,7 +367,7 @@ async function odooLogin(env, settings) {
       body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params }),
     });
   } catch (error) {
-    return { ok: false, message: `Odoo tidak bisa dihubungi: ${error}` };
+    return { ok: false, offline: true, message: `Odoo tidak bisa dihubungi: ${error}` };
   }
 
   const text = await response.text();
@@ -410,13 +410,12 @@ async function odooLogin(env, settings) {
   // Peran webapp mengikuti grup Odoo pengguna; disimpan agar login luring
   // memakai peran terakhir yang sah.
   await setSetting(env, 'odoo.uid', String(result.uid));
-  const role =
-    String(params.login).toLowerCase() === 'admin' ? 'admin' : await odooRole(env, settings, result.uid);
+  const role = await odooRole(env, settings, result.uid);
   await setSetting(env, 'auth.role', role);
 
   // Simpan hash kredensial terakhir yang berhasil supaya login webapp tetap
   // bisa dipakai saat Odoo sedang mati (mode luring).
-  const login = String(params.login || 'admin');
+  const login = String(credentials.login || params.login || 'admin').trim();
   const salt = settings['auth.salt'] || randomToken();
   const hash = await pbkdf2(String(params.password || ''), salt);
   await env.DB.batch([
@@ -901,8 +900,12 @@ async function handleLogin(request, env) {
   if (!identifier || !password) return problem(400, 'missing_credentials', 'Isi nama pengguna dan kata sandi.');
 
   const settings = await loadSettings(env);
-  const odoo = await odooLogin(env, settings);
+  const odoo = await odooLogin(env, settings, { login: identifier, password });
   if (!odoo.ok) {
+    // Odoo menjawab dan menolak kredensial: tolak juga (tidak ada fallback).
+    if (!odoo.offline) {
+      return problem(401, 'unauthenticated', `Masuk ditolak (Odoo: ${odoo.message}).`);
+    }
     // Mode luring: cocokkan dengan kredensial terakhir yang berhasil.
     const cachedLogin = settings['auth.login'] || 'admin';
     const salt = settings['auth.salt'] || '';
@@ -913,12 +916,10 @@ async function handleLogin(request, env) {
     }
   }
 
-  const login = odoo.ok ? String((await env.DB.prepare("SELECT value FROM settings WHERE key = 'auth.login'").first())?.value || identifier) : identifier;
+  const login = identifier;
   const cachedRole = settings['auth.role'] || '';
-  const role = odoo.ok
-    ? odoo.role || 'semut'
-    : cachedRole || (login.toLowerCase() === 'admin' ? 'admin' : 'semut');
-  const name = odoo.name || login;
+  const role = odoo.ok ? odoo.role || 'semut' : cachedRole || 'semut';
+  const name = odoo.ok ? odoo.name || identifier : identifier;
   const token = randomToken();
   const now = Date.now();
   await env.DB.prepare(

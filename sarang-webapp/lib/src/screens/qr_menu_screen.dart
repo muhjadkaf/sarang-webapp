@@ -6,6 +6,7 @@ import '../app.dart';
 import '../format.dart';
 import '../widgets/menu_icon.dart';
 import '../widgets/status_views.dart';
+import '../widgets/record_form_dialog.dart';
 
 /// Menu **QR Namlah** dan **Pindai QR**.
 ///
@@ -82,8 +83,15 @@ class _QrMenuScreenState extends State<QrMenuScreen> {
   }
 
   Future<void> _create() async {
-    final name = await _askName();
-    if (name == null || !mounted) return;
+    final form = await showMenuForm(
+      context,
+      title: 'Kode QR baru',
+      fields: const [MenuFormField(key: 'name', label: 'Nama / pemilik kode', required: true)],
+      saveLabel: 'Buat',
+    );
+    if (form == null || !mounted) return;
+    final name = '${form['name'] ?? ''}'.trim();
+    if (name.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await AppScope.of(context).saveRecord('qr', data: {
@@ -98,34 +106,6 @@ class _QrMenuScreenState extends State<QrMenuScreen> {
     } catch (error) {
       messenger.showSnackBar(SnackBar(content: Text('Gagal membuat kode QR: $error')));
     }
-  }
-
-  Future<String?> _askName() async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Kode QR baru'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Nama / pemilik kode'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Batal')),
-          FilledButton(
-            onPressed: () {
-              final name = controller.text.trim();
-              if (name.isEmpty) return;
-              Navigator.of(dialogContext).pop(name);
-            },
-            child: const Text('Buat'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    return result;
   }
 
   Future<void> _copy(LocalRecord record) async {

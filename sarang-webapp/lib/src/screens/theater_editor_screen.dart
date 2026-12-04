@@ -4,6 +4,7 @@ import '../api/models.dart';
 import '../app.dart';
 import '../format.dart';
 import '../widgets/status_views.dart';
+import '../widgets/record_form_dialog.dart';
 
 /// Menu **Theater Editor** (admin).
 ///
@@ -257,104 +258,23 @@ Future<Map<String, dynamic>?> _showForm(
   LocalRecord? record,
   required String title,
 }) {
-  return showDialog<Map<String, dynamic>>(
-    context: context,
-    builder: (_) => _TheaterFormDialog(record: record, title: title),
-  );
-}
-
-class _TheaterFormDialog extends StatefulWidget {
-  const _TheaterFormDialog({this.record, required this.title});
-
-  final LocalRecord? record;
-  final String title;
-
-  @override
-  State<_TheaterFormDialog> createState() => _TheaterFormDialogState();
-}
-
-class _TheaterFormDialogState extends State<_TheaterFormDialog> {
-  late final TextEditingController _name;
-  late final TextEditingController _scenes;
-  late String _status;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final data = widget.record?.data ?? const <String, dynamic>{};
-    _name = TextEditingController(text: recordText(data, 'name'));
-    _scenes = TextEditingController(text: recordText(data, 'description'));
-    final status = recordText(data, 'status').toLowerCase();
-    _status = status.isEmpty ? 'draf' : status;
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _scenes.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      setState(() => _error = 'Nama teater wajib diisi.');
-      return;
-    }
-    Navigator.of(context).pop(<String, dynamic>{
-      'name': name,
-      'description': _scenes.text.trim(),
-      'status': _status,
-      'updated': DateTime.now().toIso8601String(),
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: _name, decoration: const InputDecoration(labelText: 'Nama teater')),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _scenes,
-                minLines: 4,
-                maxLines: 10,
-                decoration: const InputDecoration(
-                  labelText: 'Adegan (satu baris per adegan)',
-                  hintText: 'Buka panggung\nTampilkan parfum melati\nGift masuk',
-                  alignLabelWithHint: true,
-                ),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _status,
-                decoration: const InputDecoration(labelText: 'Status'),
-                items: const [
-                  DropdownMenuItem(value: 'draf', child: Text('Draf')),
-                  DropdownMenuItem(value: 'proses', child: Text('Proses')),
-                  DropdownMenuItem(value: 'selesai', child: Text('Siap tampil')),
-                ],
-                onChanged: (value) => setState(() => _status = value ?? 'draf'),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
-              ],
-            ],
-          ),
-        ),
+  return showMenuForm(
+    context,
+    title: title,
+    initial: record?.data ?? const {},
+    fields: const [
+      MenuFormField(key: 'name', label: 'Nama teater', required: true),
+      MenuFormField(
+        key: 'description',
+        label: 'Adegan (satu baris per adegan)',
+        hint: 'Buka panggung\nTampilkan parfum melati\nGift masuk',
+        multiline: true,
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Batal')),
-        FilledButton(onPressed: _submit, child: const Text('Simpan')),
-      ],
-    );
-  }
+    ],
+    statuses: const [
+      MenuFormStatus('draf', 'Draf'),
+      MenuFormStatus('proses', 'Proses'),
+      MenuFormStatus('selesai', 'Siap tampil'),
+    ],
+  );
 }

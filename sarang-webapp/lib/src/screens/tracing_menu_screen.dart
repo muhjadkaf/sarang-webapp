@@ -4,6 +4,7 @@ import '../api/models.dart';
 import '../app.dart';
 import '../format.dart';
 import '../widgets/status_views.dart';
+import '../widgets/record_form_dialog.dart';
 
 /// Menu **Tracing Namlah**.
 ///
@@ -221,119 +222,20 @@ Future<Map<String, dynamic>?> _showForm(
   LocalRecord? record,
   required String title,
 }) {
-  return showDialog<Map<String, dynamic>>(
-    context: context,
-    builder: (_) => _TracingFormDialog(record: record, title: title),
+  return showMenuForm(
+    context,
+    title: title,
+    initial: record?.data ?? const {},
+    fields: const [
+      MenuFormField(key: 'name', label: 'Nama produk', required: true),
+      MenuFormField(key: 'code', label: 'Serial / kode unit', icon: Icons.qr_code_2, uppercase: true),
+      MenuFormField(key: 'owner', label: 'Pemilik / koloni', icon: Icons.person_outline),
+      MenuFormField(key: 'description', label: 'Catatan perjalanan', multiline: true),
+    ],
+    statuses: const [
+      MenuFormStatus('aktif', 'Aktif'),
+      MenuFormStatus('proses', 'Proses'),
+      MenuFormStatus('selesai', 'Selesai'),
+    ],
   );
-}
-
-class _TracingFormDialog extends StatefulWidget {
-  const _TracingFormDialog({this.record, required this.title});
-
-  final LocalRecord? record;
-  final String title;
-
-  @override
-  State<_TracingFormDialog> createState() => _TracingFormDialogState();
-}
-
-class _TracingFormDialogState extends State<_TracingFormDialog> {
-  late final TextEditingController _name;
-  late final TextEditingController _code;
-  late final TextEditingController _owner;
-  late final TextEditingController _description;
-  late String _status;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final data = widget.record?.data ?? const <String, dynamic>{};
-    _name = TextEditingController(text: recordText(data, 'name'));
-    _code = TextEditingController(text: recordText(data, 'code'));
-    _owner = TextEditingController(text: recordText(data, 'owner'));
-    _description = TextEditingController(text: recordText(data, 'description'));
-    final status = recordText(data, 'status').toLowerCase();
-    _status = status.isEmpty ? 'aktif' : status;
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _code.dispose();
-    _owner.dispose();
-    _description.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      setState(() => _error = 'Nama produk wajib diisi.');
-      return;
-    }
-    Navigator.of(context).pop(<String, dynamic>{
-      'name': name,
-      'code': _code.text.trim().toUpperCase(),
-      'owner': _owner.text.trim(),
-      'description': _description.text.trim(),
-      'status': _status,
-      'updated': DateTime.now().toIso8601String(),
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: _name, decoration: const InputDecoration(labelText: 'Nama produk')),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _code,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(labelText: 'Serial / kode unit', prefixIcon: Icon(Icons.qr_code_2)),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _owner,
-                decoration: const InputDecoration(labelText: 'Pemilik / koloni', prefixIcon: Icon(Icons.person_outline)),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _description,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: 'Catatan perjalanan'),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _status,
-                decoration: const InputDecoration(labelText: 'Status'),
-                items: const [
-                  DropdownMenuItem(value: 'aktif', child: Text('Aktif')),
-                  DropdownMenuItem(value: 'proses', child: Text('Proses')),
-                  DropdownMenuItem(value: 'selesai', child: Text('Selesai')),
-                ],
-                onChanged: (value) => setState(() => _status = value ?? 'aktif'),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Batal')),
-        FilledButton(onPressed: _submit, child: const Text('Simpan')),
-      ],
-    );
-  }
 }

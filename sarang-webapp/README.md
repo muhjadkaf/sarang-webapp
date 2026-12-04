@@ -44,7 +44,9 @@ Menu dengan layar khusus: **Peta** (titik + kanvas), **Aktivitas** (kanban),
 peran surveyor), **Katalog Koloni/Jastip** (kartu produk, kategori, harga),
 **QR Namlah** (kode + salin + aktif/nonaktif), **Pindai QR** (periksa kode
 terhadap QR & tracing), **Tracing** (serial & pemilik unit), **Live Console**
-(antrean perintah teater), **Theater Editor** (rancangan adegan), dan **Akun**
+(antrean perintah teater), **Theater Editor** (rancangan adegan), **Validasi
+Produk** (antrean kurasi dengan keputusan proses/selesai/batal), **Misi Namlah**
+(penugasan + hadiah), **Komunitas** (feed kabar koloni), dan **Akun**
 (pengaturan Odoo). Menu lain memakai layar koleksi generik dengan judul,
 catatan, status, jumlah, dan tempat.
 

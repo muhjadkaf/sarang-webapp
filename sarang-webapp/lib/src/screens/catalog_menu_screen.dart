@@ -5,6 +5,7 @@ import '../app.dart';
 import '../format.dart';
 import '../widgets/menu_icon.dart';
 import '../widgets/status_views.dart';
+import '../widgets/record_form_dialog.dart';
 
 /// Katalog produk & jasa (menu **Katalog Koloni** dan **Katalog Jastip**).
 ///
@@ -403,136 +404,27 @@ class _ProductCard extends StatelessWidget {
   }
 }
 
-/// Form produk: nama, keterangan, harga, kategori, asal/stok, ketersediaan.
+/// Form produk memakai dialog form menu bersama.
 Future<Map<String, dynamic>?> showProductForm(
   BuildContext context, {
   LocalRecord? record,
   String title = 'Produk',
 }) {
-  return showDialog<Map<String, dynamic>>(
-    context: context,
-    builder: (_) => _ProductFormDialog(record: record, title: title),
+  return showMenuForm(
+    context,
+    title: title,
+    initial: record?.data ?? const {},
+    fields: const [
+      MenuFormField(key: 'name', label: 'Nama produk', required: true),
+      MenuFormField(key: 'description', label: 'Keterangan', multiline: true),
+      MenuFormField(key: 'amount', label: 'Harga (Rp)', numeric: true, icon: Icons.payments_outlined),
+      MenuFormField(key: 'category', label: 'Kategori', icon: Icons.sell_outlined),
+      MenuFormField(key: 'place', label: 'Asal / stok', icon: Icons.place_outlined),
+    ],
+    statuses: const [
+      MenuFormStatus('tersedia', 'Tersedia'),
+      MenuFormStatus('habis', 'Habis'),
+      MenuFormStatus('draf', 'Draf'),
+    ],
   );
-}
-
-class _ProductFormDialog extends StatefulWidget {
-  const _ProductFormDialog({this.record, required this.title});
-
-  final LocalRecord? record;
-  final String title;
-
-  @override
-  State<_ProductFormDialog> createState() => _ProductFormDialogState();
-}
-
-class _ProductFormDialogState extends State<_ProductFormDialog> {
-  late final TextEditingController _name;
-  late final TextEditingController _description;
-  late final TextEditingController _amount;
-  late final TextEditingController _category;
-  late final TextEditingController _place;
-  late String _status;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final data = widget.record?.data ?? const <String, dynamic>{};
-    _name = TextEditingController(text: recordText(data, 'name'));
-    _description = TextEditingController(text: recordText(data, 'description'));
-    final amount = recordNumber(data, 'amount');
-    _amount = TextEditingController(text: amount == null ? '' : amount.toStringAsFixed(0));
-    _category = TextEditingController(text: recordText(data, 'category'));
-    _place = TextEditingController(text: recordText(data, 'place'));
-    final status = recordText(data, 'status').toLowerCase();
-    _status = status.isEmpty ? 'tersedia' : status;
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _description.dispose();
-    _amount.dispose();
-    _category.dispose();
-    _place.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      setState(() => _error = 'Nama produk wajib diisi.');
-      return;
-    }
-    final amount = double.tryParse(_amount.text.trim().replaceAll('.', '').replaceAll(',', '.'));
-    Navigator.of(context).pop(<String, dynamic>{
-      'name': name,
-      'description': _description.text.trim(),
-      'amount': amount ?? 0,
-      'category': _category.text.trim(),
-      'place': _place.text.trim(),
-      'status': _status,
-      'updated': DateTime.now().toIso8601String(),
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: _name, decoration: const InputDecoration(labelText: 'Nama produk')),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _description,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: 'Keterangan'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _amount,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Harga (Rp)', prefixIcon: Icon(Icons.payments_outlined)),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _category,
-                decoration: const InputDecoration(labelText: 'Kategori', prefixIcon: Icon(Icons.sell_outlined)),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _place,
-                decoration: const InputDecoration(labelText: 'Asal / stok', prefixIcon: Icon(Icons.place_outlined)),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _status,
-                decoration: const InputDecoration(labelText: 'Ketersediaan'),
-                items: const [
-                  DropdownMenuItem(value: 'tersedia', child: Text('Tersedia')),
-                  DropdownMenuItem(value: 'habis', child: Text('Habis')),
-                  DropdownMenuItem(value: 'draf', child: Text('Draf')),
-                ],
-                onChanged: (value) => setState(() => _status = value ?? 'tersedia'),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Batal')),
-        FilledButton(onPressed: _submit, child: const Text('Simpan')),
-      ],
-    );
-  }
 }
