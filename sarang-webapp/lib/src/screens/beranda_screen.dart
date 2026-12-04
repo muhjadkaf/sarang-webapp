@@ -10,6 +10,7 @@ import 'cashier_screen.dart';
 import 'collection_screen.dart';
 import 'map_screen.dart';
 import 'settings_screen.dart';
+import 'survey_screen.dart';
 
 /// Beranda: semua menu Namlah, status sinkron Odoo, dan angka ringkas cermin.
 class BerandaScreen extends StatefulWidget {
@@ -144,6 +145,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'peta' => const MapScreen(),
       'aktivitas' => const ActivitiesScreen(),
       'kasir' => const CashierScreen(),
+      'survey' => const SurveyScreen(),
       'akun' => const SettingsScreen(),
       _ => CollectionScreen(menu: menu),
     };

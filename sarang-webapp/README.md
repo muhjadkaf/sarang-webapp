@@ -40,8 +40,40 @@ Authenticator, Jejaring Koloni, Koloni, Pindai QR, QR Namlah, Tracing Namlah,
 Membership, Pustaka, CCTV Kios, Live Console, Theater Editor, dan Akun Saya.
 
 Menu dengan layar khusus: **Peta** (titik + kanvas), **Aktivitas** (kanban),
-**Kasir** (produk, keranjang, struk), dan **Akun** (pengaturan Odoo). Menu lain
-memakai layar koleksi generik dengan judul, catatan, status, jumlah, dan tempat.
+**Kasir** (produk, keranjang, struk), **Survey** (survei produk UMKM untuk
+peran surveyor), dan **Akun** (pengaturan Odoo). Menu lain memakai layar
+koleksi generik dengan judul, catatan, status, jumlah, dan tempat.
+
+### Surveyor
+
+Peran diambil dari grup Odoo pengguna yang namanya **dicocokkan persis** (bukan
+potongan nama): `Sarang Semut: Surveyor`, `Sarang Semut: Ratu Koloni`,
+`Sarang Semut: Kasir`, `Sarang Semut: Admin`; grup bawaan Odoo `Settings` dan
+`Access Rights` tetap memberi admin. Grup lain — termasuk grup buatan sendiri
+yang namanya sekadar memuat "admin" — tidak memberi akses admin. Bila grup tidak
+terbaca dipakai peran `semut`; peran terakhir yang sah disimpan sehingga login
+luring tetap memakai peran yang sama.
+
+Koleksi `survey` boleh dibaca `surveyor`, `ratu`, dan admin, tetapi hanya
+`surveyor` (dan admin) yang boleh menulis. Koleksi `validasi` hanya untuk `ratu`
+(dan admin).
+
+### Survey → Validasi Produk
+
+Saat survei disimpan dengan status `terkirim`, Worker membuat (atau memperbarui)
+satu catatan di koleksi `validasi` — antrean menu **Validasi Produk** — dengan
+`survey_id` sebagai penghubung, judul = nama produk, catatan = `UMKM: … · …`,
+jumlah = harga, tempat = alamat, dan status `baru`. Kurator (ratu/admin) membuka
+menu Validasi Produk dan mengubah statusnya:
+
+| Status `validasi` | Status survei |
+| --- | --- |
+| `baru` / `proses` | `terkirim` (menunggu) |
+| `selesai` | `valid` |
+| `batal` | `ditolak` |
+
+Survei yang kembali ke `draf` (atau dihapus) ikut menghapus catatan antreannya.
+Antrean dan survei sama-sama tersinkron ke Odoo lewat lampiran cermin.
 
 ## Struktur
 

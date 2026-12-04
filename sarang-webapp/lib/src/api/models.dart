@@ -27,6 +27,8 @@ class SyncedUser {
         'admin' => 'Admin',
         'ratu' => 'Ratu',
         'kasir' => 'Kasir',
+        'surveyor' => 'Surveyor',
+        'kurir' => 'Kurir',
         'semut' => 'Semut',
         _ => role.isEmpty ? 'Semut' : role,
       };

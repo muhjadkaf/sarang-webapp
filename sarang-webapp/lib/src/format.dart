@@ -38,10 +38,20 @@ String statusLabel(String status) => switch (status) {
       _ => status.isEmpty ? 'Baru' : status,
     };
 
+String surveyStatusLabel(String status) => switch (status) {
+      'draf' => 'Draf',
+      'terkirim' => 'Menunggu validasi',
+      'valid' => 'Valid',
+      'ditolak' => 'Ditolak',
+      _ => statusLabel(status),
+    };
+
 String roleLabel(String role) => switch (role) {
       'admin' => 'Admin',
       'ratu' => 'Ratu',
       'kasir' => 'Kasir',
+      'surveyor' => 'Surveyor',
+      'kurir' => 'Kurir',
       'semut' => 'Semut',
       _ => role,
     };

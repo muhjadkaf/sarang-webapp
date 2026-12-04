@@ -35,7 +35,7 @@ const MENUS = [
   { key: 'kurasi', label: 'Kurasi Katalog', subtitle: 'Pindah produk antar katalog', category: 'Kurasi', icon: 'swap_horiz', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'kasir', label: 'Kasir', subtitle: 'Jualan agen & koloni', category: 'Niaga', icon: 'point_of_sale', roles: [], dedicated: 'kasir' },
   { key: 'paket', label: 'Paket', subtitle: 'Antaran kurir koloni', category: 'Niaga', icon: 'local_shipping', roles: [], dedicated: '' },
-  { key: 'survey', label: 'Survey', subtitle: 'Survey produk UMKM', category: 'Komunitas', icon: 'assignment', roles: ['surveyor'], dedicated: '' },
+  { key: 'survey', label: 'Survey', subtitle: 'Survey produk UMKM', category: 'Komunitas', icon: 'assignment', roles: ['surveyor'], dedicated: 'survey' },
   { key: 'toko', label: 'Toko', subtitle: 'UMKM koloni · daftar & kelola', category: 'Niaga', icon: 'storefront', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'transportasi', label: 'Transportasi', subtitle: 'Angkot & DAMRI Jember', category: 'Niaga', icon: 'directions_bus', roles: [], dedicated: '' },
   { key: 'ojek', label: 'Ojek', subtitle: 'Ojek koloni di peta', category: 'Niaga', icon: 'two_wheeler', roles: [], dedicated: '' },
@@ -59,6 +59,22 @@ const MENUS = [
 ];
 
 const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk']);
+
+/**
+ * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
+ * pencatat lapangan (surveyor). Admin selalu boleh.
+ */
+const COLLECTION_ROLES = {
+  survey: { read: ['surveyor', 'ratu'], write: ['surveyor'] },
+  validasi: { read: ['ratu'], write: ['ratu'] },
+};
+
+function canUseCollection(role, collection, mode = 'read') {
+  if (role === 'admin') return true;
+  const rules = COLLECTION_ROLES[collection];
+  if (!rules) return true;
+  return (rules[mode] || []).includes(role);
+}
 
 function menusForRole(role) {
   return MENUS.filter((menu) => {
@@ -208,6 +224,8 @@ function ensureSchema(env) {
         'odoo.password': 'admin',
         'odoo.session': '',
         'odoo.connected': '0',
+        'odoo.uid': '',
+        'auth.role': 'semut',
         'sync.auto': '1',
         'sync.last_at': '0',
         'sync.last_status': 'belum',
@@ -371,6 +389,13 @@ async function odooLogin(env, settings) {
   await setSetting(env, 'odoo.connected', '1');
   settings['odoo.session'] = sessionId;
 
+  // Peran webapp mengikuti grup Odoo pengguna; disimpan agar login luring
+  // memakai peran terakhir yang sah.
+  await setSetting(env, 'odoo.uid', String(result.uid));
+  const role =
+    String(params.login).toLowerCase() === 'admin' ? 'admin' : await odooRole(env, settings, result.uid);
+  await setSetting(env, 'auth.role', role);
+
   // Simpan hash kredensial terakhir yang berhasil supaya login webapp tetap
   // bisa dipakai saat Odoo sedang mati (mode luring).
   const login = String(params.login || 'admin');
@@ -382,7 +407,55 @@ async function odooLogin(env, settings) {
     env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
   ]);
 
-  return { ok: true, uid: result.uid, sessionId, name: String(result.name || result.username || login) };
+  return {
+    ok: true,
+    uid: result.uid,
+    sessionId,
+    name: String(result.name || result.username || login),
+    role,
+  };
+}
+
+function normalizeGroupName(name) {
+  return String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Peran webapp hanya dari grup yang dikenal, dicocokkan **persis**. Grup buatan
+ * sendiri yang namanya sekadar memuat "admin" tidak memberi akses admin.
+ */
+const ROLE_GROUPS = new Map([
+  ['sarang semut: surveyor', 'surveyor'],
+  ['sarang semut: ratu koloni', 'ratu'],
+  ['sarang semut: kasir', 'kasir'],
+  ['sarang semut: admin', 'admin'],
+  ['sarang semut: member', 'semut'],
+  ['sarang semut: kurir', 'semut'],
+  ['settings', 'admin'],
+  ['access rights', 'admin'],
+]);
+
+const ROLE_PRECEDENCE = ['surveyor', 'ratu', 'kasir', 'admin', 'semut'];
+
+/** Peran webapp dari nama grup Odoo pengguna (best-effort; gagal = semut). */
+async function odooRole(env, settings, uid) {
+  try {
+    const users = await odooCall(env, settings, 'res.users', 'read', [[uid], ['groups_id']]);
+    const ids = Array.isArray(users) && users.length ? users[0].groups_id || [] : [];
+    if (!ids.length) return 'semut';
+    const groups = await odooCall(env, settings, 'res.groups', 'read', [ids, ['name']]);
+    const found = new Set();
+    for (const group of groups || []) {
+      const role = ROLE_GROUPS.get(normalizeGroupName(group.name));
+      if (role) found.add(role);
+    }
+    for (const role of ROLE_PRECEDENCE) {
+      if (found.has(role)) return role;
+    }
+  } catch {
+    /* grup tidak terbaca: peran bawaan dipakai */
+  }
+  return 'semut';
 }
 
 async function odooCall(env, settings, model, method, args = [], kwargs = {}) {
@@ -641,14 +714,18 @@ function publicSync(settings) {
   };
 }
 
-function recordFromRow(row) {
-  let data = {};
+function recordData(row) {
   try {
-    const parsed = JSON.parse(row.data || '{}');
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) data = parsed;
+    const parsed = JSON.parse(row?.data || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
   } catch {
-    data = {};
+    /* isi rusak dianggap kosong */
   }
+  return {};
+}
+
+function recordFromRow(row) {
+  const data = recordData(row);
   return {
     id: row.id,
     collection: row.collection,
@@ -657,6 +734,137 @@ function recordFromRow(row) {
     updated_at: Number(row.updated_at || 0),
     dirty: Number(row.dirty) === 1,
   };
+}
+
+/** Tulis catatan + antrekan upsert Odoo (dipakai API dan cermin survei). */
+async function writeRecord(env, { id, collection, data }) {
+  const serialized = JSON.stringify(data);
+  const now = Date.now();
+  let recordId = String(id || '').trim();
+  const existing = recordId
+    ? await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(recordId).first()
+    : null;
+
+  if (existing) {
+    await env.DB.prepare('UPDATE records SET data = ?, updated_at = ?, dirty = 1, deleted = 0 WHERE id = ?')
+      .bind(serialized, now, recordId)
+      .run();
+    await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND status = 'pending'")
+      .bind(recordId)
+      .run();
+  } else {
+    if (!recordId) recordId = crypto.randomUUID();
+    await env.DB.prepare(
+      'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, NULL, ?, ?, ?, 1, 0)',
+    )
+      .bind(recordId, collection, serialized, now, now)
+      .run();
+  }
+
+  await env.DB.prepare(
+    "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'upsert', ?, 'pending', ?)",
+  )
+    .bind(recordId, collection, existing?.odoo_id || null, now)
+    .run();
+
+  return env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(recordId).first();
+}
+
+/** Hapus catatan, atau antrekan hapus Odoo bila sudah pernah tersinkron. */
+async function removeRecord(env, record) {
+  if (!record) return;
+  await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert'").bind(record.id).run();
+  if (record.odoo_id) {
+    await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'delete'").bind(record.id).run();
+    await env.DB.prepare('UPDATE records SET deleted = 1, dirty = 1, updated_at = ? WHERE id = ?')
+      .bind(Date.now(), record.id)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'delete', ?, 'pending', ?)",
+    )
+      .bind(record.id, record.collection, record.odoo_id, Date.now())
+      .run();
+  } else {
+    await env.DB.prepare('DELETE FROM records WHERE id = ?').bind(record.id).run();
+  }
+}
+
+async function surveyQueueRecord(env, surveyId) {
+  return env.DB.prepare(
+    "SELECT * FROM records WHERE collection = 'validasi' AND deleted = 0 AND json_extract(data, '$.survey_id') = ? LIMIT 1",
+  )
+    .bind(surveyId)
+    .first();
+}
+
+/** Status antrean `validasi` (layar generik memakai baru/proses/selesai/batal). */
+function surveyQueueStatus(surveyStatus, existingStatus) {
+  if (surveyStatus === 'valid') return 'selesai';
+  if (surveyStatus === 'ditolak') return 'batal';
+  if (surveyStatus !== 'terkirim') return '';
+  if (existingStatus === 'selesai' || existingStatus === 'batal') return 'baru';
+  return existingStatus || 'baru';
+}
+
+/** Cermin survei yang dikirim ke antrean Validasi Produk (koleksi `validasi`). */
+async function syncSurveyQueue(env, surveyRow) {
+  const surveyId = String(surveyRow?.id || '');
+  if (!surveyId) return;
+  const survey = recordData(surveyRow);
+  const status = String(survey.status || 'draf').trim() || 'draf';
+  const existing = await surveyQueueRecord(env, surveyId);
+  const existingData = existing ? recordData(existing) : {};
+  const queueStatus = surveyQueueStatus(status, String(existingData.status || ''));
+
+  if (!queueStatus) {
+    if (existing) await removeRecord(env, existing);
+    return;
+  }
+
+  const umkm = String(survey.umkm || '').trim();
+  const notes = String(survey.description || '').trim();
+  const data = {
+    name: String(survey.name || '').trim() || 'Tanpa judul',
+    description: [umkm ? `UMKM: ${umkm}` : '', notes].filter(Boolean).join(' · '),
+    status: queueStatus,
+    amount: Number(survey.amount || 0),
+    place: String(survey.place || '').trim(),
+    category: String(survey.category || '').trim(),
+    survey_id: surveyId,
+  };
+  const merged = existing ? { ...existingData, ...data } : data;
+  if (existing && JSON.stringify(merged) === JSON.stringify(existingData)) return;
+  await writeRecord(env, { id: existing?.id, collection: 'validasi', data: merged });
+}
+
+/** Keputusan kurator di antrean (selesai/batal/proses) kembali ke survei. */
+async function syncSurveyDecision(env, queueRow) {
+  const queue = recordData(queueRow);
+  const surveyId = String(queue.survey_id || '').trim();
+  if (!surveyId) return;
+  const surveyRow = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0')
+    .bind(surveyId)
+    .first();
+  if (!surveyRow || surveyRow.collection !== 'survey') return;
+
+  const queueStatus = String(queue.status || '').trim();
+  const next =
+    queueStatus === 'selesai'
+      ? 'valid'
+      : queueStatus === 'batal'
+        ? 'ditolak'
+        : queueStatus === 'baru' || queueStatus === 'proses'
+          ? 'terkirim'
+          : '';
+  if (!next) return;
+
+  const survey = recordData(surveyRow);
+  if (String(survey.status || '') === next) return;
+  await writeRecord(env, {
+    id: surveyId,
+    collection: 'survey',
+    data: { ...survey, status: next, updated: new Date().toISOString() },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -688,7 +896,10 @@ async function handleLogin(request, env) {
   }
 
   const login = odoo.ok ? String((await env.DB.prepare("SELECT value FROM settings WHERE key = 'auth.login'").first())?.value || identifier) : identifier;
-  const role = login.toLowerCase() === 'admin' || identifier.toLowerCase() === 'admin' ? 'admin' : 'semut';
+  const cachedRole = settings['auth.role'] || '';
+  const role = odoo.ok
+    ? odoo.role || 'semut'
+    : cachedRole || (login.toLowerCase() === 'admin' ? 'admin' : 'semut');
   const name = odoo.name || login;
   const token = randomToken();
   const now = Date.now();
@@ -740,6 +951,9 @@ async function handleRecords(request, env, url) {
   if (request.method === 'GET') {
     const collection = String(url.searchParams.get('collection') || '').trim();
     if (collection && !COLLECTIONS.has(collection)) return problem(400, 'unknown_collection', 'Koleksi tidak dikenal.');
+    if (collection && !canUseCollection(session.role, collection)) {
+      return problem(403, 'forbidden', 'Peran Anda tidak boleh membuka koleksi ini.');
+    }
     const rows = collection
       ? await env.DB.prepare(
           'SELECT * FROM records WHERE deleted = 0 AND collection = ? ORDER BY updated_at DESC LIMIT 300',
@@ -759,6 +973,9 @@ async function handleRecords(request, env, url) {
     }
     const collection = String(body?.collection || '').trim();
     if (!COLLECTIONS.has(collection)) return problem(400, 'unknown_collection', 'Koleksi tidak dikenal.');
+    if (!canUseCollection(session.role, collection, 'write')) {
+      return problem(403, 'forbidden', 'Peran Anda tidak boleh mengisi koleksi ini.');
+    }
     const data = body?.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       return problem(400, 'invalid_data', 'Data harus berupa objek.');
@@ -768,38 +985,17 @@ async function handleRecords(request, env, url) {
       return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     }
 
-    const now = Date.now();
-    let id = String(body?.id || '').trim();
+    const id = String(body?.id || '').trim();
     const existing = id
       ? await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first()
       : null;
-
-    if (existing) {
-      if (existing.collection !== collection) return problem(409, 'collection_mismatch', 'Koleksi catatan tidak cocok.');
-      await env.DB.prepare('UPDATE records SET data = ?, updated_at = ?, dirty = 1, deleted = 0 WHERE id = ?')
-        .bind(serialized, now, id)
-        .run();
-    } else {
-      if (!id) id = crypto.randomUUID();
-      await env.DB.prepare(
-        'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, NULL, ?, ?, ?, 1, 0)',
-      )
-        .bind(id, collection, serialized, now, now)
-        .run();
+    if (existing && existing.collection !== collection) {
+      return problem(409, 'collection_mismatch', 'Koleksi catatan tidak cocok.');
     }
 
-    if (existing) {
-      await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND status = 'pending'")
-        .bind(id)
-        .run();
-    }
-    await env.DB.prepare(
-      "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'upsert', ?, 'pending', ?)",
-    )
-      .bind(id, collection, existing?.odoo_id || null, now)
-      .run();
-
-    const row = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+    const row = await writeRecord(env, { id, collection, data });
+    if (collection === 'survey') await syncSurveyQueue(env, row);
+    if (collection === 'validasi') await syncSurveyDecision(env, row);
     return jsonBody({ record: recordFromRow(row) });
   }
 
@@ -811,20 +1007,15 @@ async function handleDelete(request, env, id) {
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
   const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
   if (!record) return problem(404, 'not_found', 'Catatan tidak ditemukan.');
-
-  await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert'").bind(id).run();
-  if (record.odoo_id) {
-    await env.DB.prepare('UPDATE records SET deleted = 1, dirty = 1, updated_at = ? WHERE id = ?')
-      .bind(Date.now(), id)
-      .run();
-    await env.DB.prepare(
-      "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'delete', ?, 'pending', ?)",
-    )
-      .bind(id, record.collection, record.odoo_id, Date.now())
-      .run();
-  } else {
-    await env.DB.prepare('DELETE FROM records WHERE id = ?').bind(id).run();
+  if (!canUseCollection(session.role, record.collection, 'write')) {
+    return problem(403, 'forbidden', 'Peran Anda tidak boleh menghapus catatan ini.');
   }
+
+  if (record.collection === 'survey') {
+    const queue = await surveyQueueRecord(env, record.id);
+    if (queue) await removeRecord(env, queue);
+  }
+  await removeRecord(env, record);
   return jsonBody({ ok: true });
 }
 
