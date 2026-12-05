@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 import '../api/models.dart';
 import 'website_screen.dart';
 import 'pustaka_book_screen.dart';
+import 'sarang_api_screen.dart';
+import 'sarang_resources_screen.dart';
+import 'sarang_missions_screen.dart';
+import 'sarang_products_screen.dart';
+import 'sarang_events_screen.dart';
+import 'sarang_qr_screen.dart';
+import 'sarang_colony_screen.dart';
+import 'sarang_theaters_screen.dart';
 import '../app.dart';
 import '../format.dart';
 import '../widgets/menu_icon.dart';
@@ -200,6 +208,14 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'pustaka' => PustakaMenuScreen(menu: menu),
       'pustaka_buku' => const PustakaBookScreen(),
       'website' => const WebsiteScreen(),
+      'sarang_api' => const SarangApiScreen(),
+      'sarang_resources' => const SarangResourcesScreen(),
+      'sarang_missions' => const SarangMissionsScreen(),
+      'sarang_products' => const SarangProductsScreen(),
+      'sarang_events' => const SarangEventsScreen(),
+      'sarang_qr' => const SarangQrScreen(),
+      'sarang_colony' => const SarangColonyScreen(),
+      'sarang_theaters' => const SarangTheatersScreen(),
       'cctv' => CCTVMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };

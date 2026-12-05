@@ -73,7 +73,7 @@ usulan modul Odoo, belum berupa kode.
 | `GET /api/live-events` | Implemented | Feed event live. |
 | `POST /api/live/simulate` | Implemented | Simulasi TikTok LIVE (komentar/gift/join). |
 | `GET /api/live/status` | Implemented | Status connector TikTok (simulasi, tidak aktif). |
-| `GET /api/quote`, `GET /api/quote/<id>` | N/A (Worker 404) | Hanya `theater/server` (Node) di venue; Worker balas `theater_server_only`. |
+| `GET /api/quote`, `GET /api/quote/<id>` | Implemented (Worker) | Dipindah ke Worker: POST buat quotation, GET baca; simpan di D1 (`theater_quote`). Node tetap menyediakan variant asli. |
 | `POST /api/namlah-qr` | N/A (Worker 404) | Pembuatan QR hanya di `theater/server`. |
 | `POST /api/coin-drive/prompt` | N/A (Worker 404) | Prompt coin drive hanya di `theater/server`. |
 | `POST /api/live/start`, `POST /api/live/stop` | N/A (Worker 404) | Start/stop connector hanya di `theater/server`; Worker hanya `simulate` + `status`. |
@@ -103,6 +103,61 @@ usulan modul Odoo, belum berupa kode.
 | Freebuff Sites preview & production | Implemented | Produksi https://sarangku-webapp-860v6t.freebuff.site (published); healthz `db:true`. |
 | Custom domain `sarang.lokal.or.id` | N/A (manual) | Harus dikonfigurasi di panel Freebuff Sites/Cloudflare. |
 | Demo mode mock-token | Implemented (gated) | Aktif hanya jika `DEMO_MODE=true` atau alternatifnya. |
+
+## 6. Pustaka (Fase 2)
+
+| Endpoint/Konsep | Status | Catatan |
+| --- | --- | --- |
+| `GET/POST /api/pustaka/books` | Implemented | Katalog buku; filter `library_id`, `q`. Role gate write `pustakawan`/`admin`. |
+| `GET/PUT/DELETE /api/pustaka/books/:id` | Implemented | Detail/ubah/hapus buku. |
+| `GET/POST /api/pustaka/loans` | Implemented | Peminjaman; filter `status`. Role gate write semut/anggota/pustakawan/admin. |
+| `GET/PUT /api/pustaka/loans/:id` | Implemented | Detail/ubah peminjaman (termasuk kembali). |
+| `GET/POST /api/pustaka/{libraries,authors,publishers,categories,copies,ebooks,members,reservations,fines}` | Implemented | Endpoint generik + item GET/PUT/DELETE. Role gate via `COLLECTION_ROLES`. |
+| Collection keys `pustaka_*` (15) | Implemented | Di `COLLECTIONS` + `COLLECTION_ROLES`. |
+| Dedicated screen `PustakaBookScreen` | Implemented | Katalog + peminjaman; form buku & pinjam. |
+| Menu `pustaka` (ebook) | Implemented | `PustakaMenuScreen`. |
+| Menu `pustaka_buku`, `pustaka_library`, `pustaka_member`, `pustaka_reservation`, `pustaka_fine` | Implemented | `pustaka_buku` dedicated; lainnya via `CollectionScreen` generik. |
+| Odoo module `sarang_pustaka` | Implemented (repo SARANG-SEMUT) | 11 model + ACL + views; commit `2b66f91`. Belum diuji instalasi. |
+| Sinkron domain pustaka (`syncPustakaDomain`) | Implemented | Via `ir.attachment` `sarang/pustaka_*/*.json`; watermark `sync.pustaka_watermark`. |
+| Reservasi, denda, multi-cabang, e-reader, peta cabang | Partial | Model & endpoint dasar ada; UI khusus & aturan sirkulasi lanjut. |
+
+## 7. Sarang API gateway (Odoo /v1/*)
+
+| Endpoint/Konsep | Status | Catatan |
+| --- | --- | --- |
+| `POST /api/sarang/token` | Implemented | Menerbitkan device token via Odoo `/v1/auth/token` dan menyimpannya di settings. |
+| `GET/POST/... /api/sarang/*` | Implemented | Proxy ke Odoo `/v1/*` memakai device token; auto-error propagation. |
+| `sarangApiCall` helper | Implemented | Fondasi untuk integrasi modul Odoo (theater, activities, catalog, core). |
+| Refactor collection generik ke gateway | Partial | Masih via Odoo session/records; migrasi bertahap. |
+
+## 8. Mini-apps (gateway-backed)
+
+| Mini-app | Status | Catatan |
+| --- | --- | --- |
+| `SarangApiScreen` | Implemented | Login device token + cek identitas `/v1/workers/me`. |
+| `SarangResourcesScreen` | Implemented | Baca `sarang.resource` via gateway; modul Odoo read-only (tanpa endpoint tulis). |
+| `SarangMissionsScreen` | Implemented | Daftar + buat + transisi `sarang.mission` via `/api/sarang/missions` (sinkron tulis). |
+| `SarangProductsScreen` | Implemented | Baca `product.product` via gateway; modul Odoo read-only (tanpa endpoint tulis). |
+| `SarangEventsScreen` | Implemented | Baca `sarang.event` (append-only) via gateway. |
+| `SarangQrScreen` | Implemented | Generate/verifikasi QR via gateway (stateless, tersinkron). |
+| `SarangColonyScreen` | Implemented | Baca info koloni via gateway (read-only). |
+| `SarangTheatersScreen` | Implemented | Teater `sarang.theater` via `/api/sarang/theaters` (buat + terbit adegan). |
+
+## 9. Inventori sinkronisasi (final)
+
+| Modul/Mini-app | Baca | Tulis/Sync | Mekanisme | Catatan |
+|---|---|---|---|---|
+| `sarang_api` (token/identitas) | ✅ gateway | ✅ gateway | `/api/sarang/token`, `/api/sarang/workers/me` | Device token. |
+| `sarang_core` (resource) | ✅ gateway | ❌ read-only | `/api/sarang/resources` | Odoo gateway hanya baca. |
+| `sarang_core` (colony) | ✅ gateway | ❌ read-only | `/api/sarang/colony` | Info koloni read-only. |
+| `sarang_project` (mission) | ✅ gateway | ✅ gateway | `/api/sarang/missions` (+transitions) | Idempotency-Key wajib. |
+| `sarang_theater` | ✅ gateway | ✅ gateway | `/api/sarang/theaters` (+scenes/live) | `apply_live` ditambahkan. |
+| `sarang_events` | ✅ gateway | ❌ append-only | `/api/sarang/events` | Audit log (tidak dimutasi client). |
+| `product.product` | ✅ gateway | ❌ read-only | `/api/sarang/products` | Katalog Odoo read-only. |
+| QR | ✅/✅ gateway | ✅ gateway | `/api/sarang/qr/*` | Generate/verify stateless. |
+| Generic collections (D1) | ✅ D1 | ✅ /api/sync | `/api/records` + `/api/sync` | Outbox → Odoo sesi. |
+| Website/Pustaka (domain) | ✅ D1 | ✅ /api/sync | `/api/website/*`, `/api/pustaka/*` | Outbox + sync domain. |
+| Teater Node (legacy) | ✅ Node | ✅ Node | `/api/*` (venue) | Fallback bila Odoo tidak tersedia. |
 
 ## Smoke test ringkas
 

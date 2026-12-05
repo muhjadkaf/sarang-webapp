@@ -28,6 +28,7 @@ class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
   final TextEditingController _serverUrl = TextEditingController();
   final TextEditingController _username = TextEditingController();
   final TextEditingController _channel = TextEditingController(text: 'live');
+  final TextEditingController _slug = TextEditingController();
   final TextEditingController _signApiKey = TextEditingController();
   final TextEditingController _command = TextEditingController(text: 'chat');
   final TextEditingController _payload = TextEditingController(text: '{"comment":"Halo dari Sarang"}');
@@ -64,6 +65,7 @@ class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
     _serverUrl.dispose();
     _username.dispose();
     _channel.dispose();
+    _slug.dispose();
     _signApiKey.dispose();
     _command.dispose();
     _payload.dispose();
@@ -155,6 +157,7 @@ class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
       final body = await _post('/api/live/start', {
         'username': _username.text.trim(),
         'channel': _channel.text.trim().isEmpty ? 'live' : _channel.text.trim(),
+        if (_slug.text.trim().isNotEmpty) 'slug': _slug.text.trim(),
         if (_signApiKey.text.trim().isNotEmpty) 'signApiKey': _signApiKey.text.trim(),
       });
       if (!mounted) return;
@@ -167,7 +170,9 @@ class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
 
   Future<void> _stopLive() async {
     await _run(() async {
-      final body = await _post('/api/live/stop', const {});
+      final body = await _post('/api/live/stop', {
+        if (_slug.text.trim().isNotEmpty) 'slug': _slug.text.trim(),
+      });
       if (!mounted) return;
       setState(() {
         _liveStatus = body;

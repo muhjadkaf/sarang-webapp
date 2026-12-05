@@ -53,7 +53,19 @@ const MENUS = [
   { key: 'membership', label: 'Membership', subtitle: 'Semut terdaftar', category: 'Koloni', icon: 'group_add', roles: [], dedicated: '' },
   { key: 'pustaka', label: 'Pustaka', subtitle: 'Katalog ebook & progres baca', category: 'Komunitas', icon: 'menu_book', roles: [], dedicated: '' },
   { key: 'pustaka_buku', label: 'Pustaka Buku', subtitle: 'Katalog & peminjaman buku', category: 'Komunitas', icon: 'local_library', roles: [], dedicated: 'pustaka_buku' },
+  { key: 'pustaka_library', label: 'Cabang Pustaka', subtitle: 'Data cabang perpustakaan', category: 'Komunitas', icon: 'store', roles: ['pustakawan', 'admin'], dedicated: '' },
+  { key: 'pustaka_member', label: 'Anggota Pustaka', subtitle: 'Data anggota perpustakaan', category: 'Komunitas', icon: 'people', roles: ['pustakawan', 'admin'], dedicated: '' },
+  { key: 'pustaka_reservation', label: 'Reservasi Pustaka', subtitle: 'Reservasi buku', category: 'Komunitas', icon: 'bookmark', roles: ['pustakawan', 'admin', 'anggota', 'semut'], dedicated: '' },
+  { key: 'pustaka_fine', label: 'Denda Pustaka', subtitle: 'Denda peminjaman', category: 'Komunitas', icon: 'payments', roles: ['pustakawan', 'admin'], dedicated: '' },
   { key: 'website', label: 'Website', subtitle: 'Halaman & artikel Odoo', category: 'Kurasi', icon: 'language', roles: ['ratu', 'admin'], dedicated: 'website' },
+  { key: 'sarang_api', label: 'Sarang API', subtitle: 'Integrasi Odoo /v1', category: 'Kurasi', icon: 'hub', roles: ['admin'], dedicated: 'sarang_api' },
+  { key: 'sarang_resources', label: 'Sumber Daya', subtitle: 'Sumber daya koloni (Odoo)', category: 'Kurasi', icon: 'inventory_2', roles: ['admin', 'ratu'], dedicated: 'sarang_resources' },
+  { key: 'sarang_missions', label: 'Misi Odoo', subtitle: 'Misi koloni (Odoo)', category: 'Kurasi', icon: 'flag', roles: ['admin', 'ratu'], dedicated: 'sarang_missions' },
+  { key: 'sarang_products', label: 'Produk Odoo', subtitle: 'Katalog produk (Odoo)', category: 'Kurasi', icon: 'shopping_bag', roles: ['admin', 'ratu'], dedicated: 'sarang_products' },
+  { key: 'sarang_events', label: 'Event Audit', subtitle: 'Event audit koloni (Odoo)', category: 'Kurasi', icon: 'history', roles: ['admin', 'ratu'], dedicated: 'sarang_events' },
+  { key: 'sarang_qr', label: 'QR Odoo', subtitle: 'Generate/verifikasi QR (Odoo)', category: 'Kurasi', icon: 'qr_code', roles: ['admin', 'ratu'], dedicated: 'sarang_qr' },
+  { key: 'sarang_colony', label: 'Info Koloni', subtitle: 'Info koloni (Odoo)', category: 'Kurasi', icon: 'apartment', roles: ['admin', 'ratu'], dedicated: 'sarang_colony' },
+  { key: 'sarang_theaters', label: 'Teater Odoo', subtitle: 'Teater koloni (Odoo)', category: 'Kurasi', icon: 'theater_comedy', roles: ['admin', 'ratu'], dedicated: 'sarang_theaters' },
   { key: 'cctv', label: 'CCTV Kios', subtitle: 'Pantau kamera kios koloni', category: 'Koloni', icon: 'videocam', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'live_console', label: 'Live Console', subtitle: 'Kontrol theater LOKAL & ALKAFF', category: 'Kurasi', icon: 'movie_filter', roles: [], dedicated: '' },
   { key: 'theater_editor', label: 'Theater Editor', subtitle: 'Editor Scentmod / Theater (admin)', category: 'Kurasi', icon: 'view_in_ar', roles: ['admin'], dedicated: '' },
@@ -61,7 +73,7 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine']);
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote']);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
@@ -82,6 +94,7 @@ const COLLECTION_ROLES = {
   pustaka_loan: { read: null, write: ['semut', 'anggota', 'pustakawan', 'admin'] },
   pustaka_reservation: { read: null, write: ['semut', 'anggota', 'pustakawan', 'admin'] },
   pustaka_fine: { read: null, write: ['pustakawan', 'admin'] },
+  theater_quote: { read: null, write: null },
   survey: { read: ['surveyor', 'ratu'], write: ['surveyor'] },
   validasi: { read: ['ratu'], write: ['ratu'] },
   kurasi: { read: ['ratu'], write: ['ratu'] },
@@ -348,6 +361,9 @@ function envOdooSettings(env) {
     'odoo.db': env.ODOO_DB || '',
     'odoo.user': env.ODOO_USER || '',
     'odoo.password': env.ODOO_PASSWORD || '',
+    'sarang.api.url': env.SARANG_API_URL || env.SARANG_ODOO_URL || '',
+    'sarang.api.token': env.SARANG_API_TOKEN || '',
+    'sarang.api.refresh': env.SARANG_API_REFRESH || '',
   };
 }
 
@@ -367,6 +383,64 @@ function setSetting(env, key, value) {
   )
     .bind(key, String(value))
     .run();
+}
+
+async function sarangApiCall(env, settings, path, method = 'GET', body = null) {
+  const base = String(settings['sarang.api.url'] || '').replace(/\/$/, '');
+  if (!base) throw new Error('URL Sarang API belum diisi.');
+  const token = settings['sarang.api.token'];
+  const headers = { accept: 'application/json' };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== null) headers['content-type'] = 'application/json';
+  const response = await fetchWithTimeout(`${base}${path}`, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  let payload;
+  try { payload = text ? JSON.parse(text) : null; } catch { payload = { raw: text }; }
+  if (!response.ok) {
+    const err = new Error(`Sarang API ${method} ${path}: HTTP ${response.status}`);
+    err.status = response.status;
+    err.payload = payload;
+    throw err;
+  }
+  return payload;
+}
+
+async function handleSarangToken(request, env) {
+  const settings = await loadSettings(env);
+  let body;
+  try { body = await request.json(); } catch { body = {}; }
+  const identifier = String(body.identifier || body.username || body.email || '').trim();
+  const password = String(body.password || '');
+  const deviceName = String(body.device_name || 'sarang-webapp').trim();
+  if (!identifier || !password) return problem(422, 'validation_failed', 'identifier dan password wajib.');
+  try {
+    const result = await sarangApiCall(env, settings, '/v1/auth/token', 'POST', { identifier, password, device_name: deviceName });
+    if (result && result.token) await setSetting(env, 'sarang.api.token', result.token);
+    if (result && result.refresh_token) await setSetting(env, 'sarang.api.refresh', result.refresh_token);
+    return jsonBody({ ok: true, token: result && result.token ? result.token : null });
+  } catch (error) {
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+  }
+}
+
+async function handleSarangProxy(request, env, url) {
+  const settings = await loadSettings(env);
+  const rest = url.pathname.slice('/api/sarang/'.length);
+  const target = `/v1/${rest}`;
+  let body = null;
+  if (request.method !== 'GET' && request.method !== 'DELETE') {
+    try { body = await request.json(); } catch { body = null; }
+  }
+  try {
+    const result = await sarangApiCall(env, settings, target, request.method, body);
+    return jsonBody(result);
+  } catch (error) {
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+  }
 }
 
 async function currentSession(request, env) {
@@ -626,6 +700,16 @@ async function odooReady(env, settings) {
 // Sinkronisasi cermin lokal <-> Odoo
 // ---------------------------------------------------------------------------
 
+function isDedicatedSyncCollection(collection) {
+  const value = String(collection || '');
+  return (
+    value === 'website' ||
+    value === 'web_page' ||
+    value === 'blog_post' ||
+    value.startsWith('pustaka_')
+  );
+}
+
 async function syncNow(env) {
   const settings = await loadSettings(env);
   const report = { ok: false, status: 'luring', message: '', pushed: 0, pulled: 0, pending: 0, connected: false, at: new Date().toISOString() };
@@ -655,6 +739,7 @@ async function syncNow(env) {
   try {
     const rows = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
     for (const row of rows.results || []) {
+      if (isDedicatedSyncCollection(row.collection)) continue;
       try {
         if (row.op === 'delete') {
           if (row.odoo_id) await odooCall(env, settings, 'ir.attachment', 'unlink', [[row.odoo_id]]);
@@ -739,6 +824,7 @@ async function syncNow(env) {
       const [, collection, recordId] = match;
       if (String(row.write_date || '') > newest) newest = String(row.write_date);
       if (!COLLECTIONS.has(collection)) continue;
+      if (isDedicatedSyncCollection(collection)) continue;
 
       let data;
       try {
@@ -774,6 +860,12 @@ async function syncNow(env) {
 
   try {
     await syncWebsiteDomain(env, settings, report);
+  } catch (error) {
+    report.message = report.message || String(error);
+  }
+
+  try {
+    await syncPustakaDomain(env, settings, report);
   } catch (error) {
     report.message = report.message || String(error);
   }
@@ -931,6 +1023,134 @@ async function syncWebsiteDomain(env, settings, report) {
     await setSetting(env, watermarkKey, watermark);
     settings[watermarkKey] = watermark;
     settings[watermarkKey] = watermark;
+  } catch (error) {
+    report.message = report.message || String(error);
+  }
+}
+
+async function syncPustakaDomain(env, settings, report) {
+  const pustakaCollections = [...COLLECTIONS].filter((c) => String(c).startsWith('pustaka_'));
+  const pustakaSet = new Set(pustakaCollections);
+  const watermarkKey = 'sync.pustaka_watermark';
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  // --- Dorong perubahan lokal pustaka (outbox) ---------------------------
+  try {
+    const rows = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of rows.results || []) {
+      if (!pustakaSet.has(row.collection)) continue;
+      try {
+        if (row.op === 'delete') {
+          if (row.odoo_id) await odooCall(env, settings, 'ir.attachment', 'unlink', [[row.odoo_id]]);
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          await env.DB.prepare('DELETE FROM records WHERE id = ? AND deleted = 1').bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+
+        const record = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0').bind(row.record_id).first();
+        if (!record) {
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          continue;
+        }
+
+        const name = attachmentName(record.collection, record.id);
+        const datas = base64EncodeText(record.data);
+        let odooId = row.odoo_id || record.odoo_id;
+
+        if (!odooId) {
+          const found = await odooCall(env, settings, 'ir.attachment', 'search_read', [[['name', '=', name]]], {
+            fields: ['id'],
+            limit: 1,
+          });
+          if (Array.isArray(found) && found.length) odooId = found[0].id;
+        }
+
+        if (odooId) {
+          await odooCall(env, settings, 'ir.attachment', 'write', [[odooId], { name, raw: datas }]);
+        } else {
+          odooId = await odooCall(env, settings, 'ir.attachment', 'create', [
+            { name, raw: datas, mimetype: 'application/json' },
+          ]);
+        }
+
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?")
+          .bind(record.id, row.id)
+          .run();
+        const newer = await env.DB.prepare('SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?').bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, dirty = ? WHERE id = ?')
+          .bind(odooId, remaining > 0 ? 1 : 0, record.id)
+          .run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message = String(error).split('\n')[0];
+        await env.DB.prepare(
+          "UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?",
+        )
+          .bind(attempts, message, attempts, row.id)
+          .run();
+        if (/session|access denied/i.test(message)) {
+          await setSetting(env, 'odoo.session', '');
+          settings['odoo.session'] = '';
+          throw error;
+        }
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    report.message = report.message || String(error);
+  }
+
+  // --- Tarik perubahan pustaka dari Odoo ---------------------------------
+  try {
+    const rows = await odooCall(
+      env,
+      settings,
+      'ir.attachment',
+      'search_read',
+      [[['name', 'like', SYNC_ATTACHMENT_PREFIX], ['write_date', '>', watermark]]],
+      { fields: ['id', 'name', 'raw', 'write_date'], limit: 120, order: 'write_date asc' },
+    );
+    let newest = watermark;
+    for (const row of rows || []) {
+      const name = String(row.name || '');
+      const match = ATTACHMENT_NAME.exec(name);
+      if (!match) continue;
+      const [, collection, recordId] = match;
+      if (!pustakaSet.has(collection)) continue;
+      if (String(row.write_date || '') > newest) newest = String(row.write_date);
+
+      let data;
+      try {
+        data = JSON.parse(base64DecodeText(row.raw || row.datas || ''));
+        if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      } catch {
+        continue;
+      }
+
+      const existing = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(recordId).first();
+      const serialized = JSON.stringify(data);
+      if (!existing) {
+        const stamp = Date.now();
+        await env.DB.prepare(
+          'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, ?, ?, ?, ?, 0, 0)',
+        )
+          .bind(recordId, collection, row.id, serialized, stamp, stamp)
+          .run();
+        report.pulled += 1;
+      } else if (!Number(existing.dirty) && !Number(existing.deleted) && existing.data !== serialized) {
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, updated_at = ? WHERE id = ?')
+          .bind(row.id, serialized, Date.now(), recordId)
+          .run();
+        report.pulled += 1;
+      } else if (!existing.odoo_id) {
+        await env.DB.prepare('UPDATE records SET odoo_id = ? WHERE id = ?').bind(row.id, recordId).run();
+      }
+    }
+    await setSetting(env, watermarkKey, newest);
+    settings[watermarkKey] = newest;
   } catch (error) {
     report.message = report.message || String(error);
   }
@@ -1630,6 +1850,140 @@ async function handlePustakaLoanItem(request, env, id) {
   return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
 }
 
+const PUSTAKA_GENERIC_ENTITIES = {
+  libraries: 'pustaka_library',
+  authors: 'pustaka_author',
+  publishers: 'pustaka_publisher',
+  categories: 'pustaka_category',
+  copies: 'pustaka_copy',
+  ebooks: 'pustaka_ebook',
+  members: 'pustaka_member',
+  reservations: 'pustaka_reservation',
+  fines: 'pustaka_fine',
+};
+
+async function handlePustakaGeneric(request, env, url, collection) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare(`SELECT * FROM records WHERE collection = ? AND deleted = 0 ORDER BY updated_at DESC`).bind(collection).all();
+    let items = (rows?.results || []).map(recordFromRow);
+    const query = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    if (query) {
+      items = items.filter((r) => JSON.stringify(r.data || {}).toLowerCase().includes(query));
+    }
+    return jsonBody({ items });
+  }
+
+  if (request.method === 'POST') {
+    if (!canUseCollection(session.role, collection, 'write')) {
+      return problem(403, 'forbidden', 'Peran Anda tidak boleh mengelola data pustaka ini.');
+    }
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id: body?.id, collection, data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handlePustakaGenericItem(request, env, id, collection) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record || record.collection !== collection) return problem(404, 'not_found', 'Data tidak ditemukan.');
+
+  if (request.method === 'GET') return jsonBody({ record: recordFromRow(record) });
+
+  if (request.method === 'PUT') {
+    if (!canUseCollection(session.role, collection, 'write')) return problem(403, 'forbidden', 'Peran Anda tidak boleh mengubah data pustaka ini.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id, collection, data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'DELETE') {
+    if (!canUseCollection(session.role, collection, 'write')) return problem(403, 'forbidden', 'Peran Anda tidak boleh menghapus data pustaka ini.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleTheaterQuote(request, env, url) {
+  const session = await currentSession(request, env);
+  // Quote boleh diakses tanpa sesi (tamu), tetapi write tetap butuh sesi bila ada.
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'theater_quote' AND deleted = 0 ORDER BY updated_at DESC").all();
+    const items = (rows?.results || []).map(recordFromRow);
+    return jsonBody({ items });
+  }
+
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const product = (body && typeof body === 'object') ? body : {};
+    const id = `Q-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const quote = {
+      id,
+      productId: product.productId ?? product.id ?? null,
+      product: product.name ?? product.product ?? 'Quotation',
+      name: product.name ?? 'Quotation',
+      variant: product.variant ?? 'EDT',
+      family: product.family ?? null,
+      notes: product.notes ?? null,
+      price: Object.prototype.hasOwnProperty.call(product, 'price') ? product.price : null,
+      priceNote: (Object.prototype.hasOwnProperty.call(product, 'price') && product.price != null)
+        ? 'Harga eceran referensi katalog — wajib diverifikasi sebelum transaksi.'
+        : 'Harga belum tersedia di katalog; silakan DM kak untuk harga resmi.',
+      cta: product.cta ?? 'QUOTE',
+      userId: product.userId ?? 'guest',
+      brand: product.brand ?? 'lokal',
+      createdAt: new Date().toISOString(),
+      url: `/quote/${id}?brand=${product.brand ?? 'lokal'}`,
+      description: product.description ?? '',
+      bottle: product.bottle ?? null,
+      qrUrl: product.qrUrl ?? null,
+      orderUrl: product.orderUrl ?? null,
+    };
+    const serialized = JSON.stringify(quote);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    await writeRecord(env, { id, collection: 'theater_quote', data: quote });
+    return jsonBody(quote);
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleTheaterQuoteItem(request, env, id) {
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record || record.collection !== 'theater_quote') return problem(404, 'not_found', 'Quotation tidak ditemukan.');
+  if (request.method === 'GET') {
+    const data = recordData(record);
+    return jsonBody(data && typeof data === 'object' ? data : recordFromRow(record));
+  }
+  if (request.method === 'DELETE') {
+    const session = await currentSession(request, env);
+    if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
+  }
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
 async function handleDelete(request, env, id) {
   const session = await currentSession(request, env);
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
@@ -1802,11 +2156,8 @@ async function pruneTheaterData(env, now = Date.now()) {
 // tidak menjalankan connector apa pun, jadi rute ini dibalas 404 (bukan SPA
 // fallback dan bukan data D1).
 const THEATER_SERVER_ONLY = [
-  '/api/quote',
   '/api/namlah-qr',
   '/api/coin-drive/prompt',
-  '/api/live/start',
-  '/api/live/stop',
 ];
 
 function isTheaterServerOnly(path) {
@@ -1988,12 +2339,53 @@ async function handleTheater(request, url, env) {
   const path = url.pathname;
   const method = request.method;
 
+  if (path === '/api/live/start' && method === 'POST') {
+    const settings = await loadSettings(env);
+    let body = {};
+    try { body = await request.json(); } catch { body = {}; }
+    const slug = String(body.slug || url.searchParams.get('slug') || '').trim();
+    if (slug && settings['sarang.api.token']) {
+      try {
+        const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', body);
+        return jsonBody(result);
+      } catch (error) {
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      }
+    }
+    return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
+  }
+  if (path === '/api/live/stop' && method === 'POST') {
+    const settings = await loadSettings(env);
+    let body = {};
+    try { body = await request.json(); } catch { body = {}; }
+    const slug = String(body.slug || url.searchParams.get('slug') || '').trim();
+    if (slug && settings['sarang.api.token']) {
+      try {
+        const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', { ...body, live: false });
+        return jsonBody(result);
+      } catch (error) {
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      }
+    }
+    return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
+  }
+
   if (isTheaterServerOnly(path)) {
     return problem(
       404,
       'theater_server_only',
       'Rute ini hanya ada di theater/server (Node) di venue.',
     );
+  }
+
+  if (path === '/api/quote' && (method === 'POST' || method === 'GET')) {
+    if (method === 'POST') return await handleTheaterQuote(request, env, url);
+    // GET list
+    return await handleTheaterQuote(request, env, url);
+  }
+  const quoteMatch = path.match(/^\/api\/quote\/([A-Za-z0-9-]+)$/);
+  if (quoteMatch && method === 'GET') {
+    return await handleTheaterQuoteItem(request, env, quoteMatch[1]);
   }
 
   if (path === '/api/health' && method === 'GET') {
@@ -2232,6 +2624,10 @@ export default {
         }
         if (url.pathname === '/api/settings') return handleSettings(request, env);
 
+        // Sarang API gateway (device token + proxy ke Odoo /v1/*)
+        if (url.pathname === '/api/sarang/token' && request.method === 'POST') return handleSarangToken(request, env);
+        if (url.pathname.startsWith('/api/sarang/')) return handleSarangProxy(request, env, url);
+
         // Website Odoo management (domain-specific)
         if (url.pathname === '/api/website/websites') return handleWebsites(request, env, url);
         if (url.pathname.startsWith('/api/website/websites/')) {
@@ -2273,6 +2669,28 @@ export default {
         if (url.pathname.startsWith('/api/pustaka/loans/')) {
           return handlePustakaLoanItem(request, env, decodeURIComponent(url.pathname.slice('/api/pustaka/loans/'.length)));
         }
+        // Pustaka domain generik (library, author, publisher, category, copy, ebook, member, reservation, fine)
+        const pustakaGenericMatch = url.pathname.match(/^\/api\/pustaka\/([a-z_]+)(?:\/(.+))?$/);
+        if (pustakaGenericMatch) {
+          const entity = pustakaGenericMatch[1];
+          // normalise entity->key
+          const entityKey = entity === 'library' ? 'libraries'
+            : entity === 'author' ? 'authors'
+            : entity === 'publisher' ? 'publishers'
+            : entity === 'category' ? 'categories'
+            : entity === 'copy' ? 'copies'
+            : entity === 'ebook' ? 'ebooks'
+            : entity === 'member' ? 'members'
+            : entity === 'reservation' ? 'reservations'
+            : entity === 'fine' ? 'fines'
+            : entity;
+          const coll = PUSTAKA_GENERIC_ENTITIES[entityKey];
+          if (coll) {
+            const rest = pustakaGenericMatch[2] ? decodeURIComponent(pustakaGenericMatch[2]) : '';
+            if (!rest) return handlePustakaGeneric(request, env, url, coll);
+            return handlePustakaGenericItem(request, env, rest, coll);
+          }
+        }
         return problem(404, 'not_found', 'Rute API tidak dikenal.');
       } catch (error) {
         return problem(500, 'internal_error', String(error));
@@ -2290,7 +2708,27 @@ export {
   COLLECTIONS,
   COLLECTION_ROLES,
   canUseCollection,
+  isDedicatedSyncCollection,
   handleRecords,
   handleDelete,
   menusForRole,
+  handleWebsites,
+  handleWebsiteItem,
+  handleWebPages,
+  handleWebPageItem,
+  handleBlogPosts,
+  handleBlogPostItem,
+  handlePustakaBooks,
+  handlePustakaBookItem,
+  handlePustakaLoans,
+  handlePustakaLoanItem,
+  handleTheaterQuote,
+  handleTheaterQuoteItem,
+  handleSarangToken,
+  handleSarangProxy,
+  sarangApiCall,
+  handlePustakaGeneric,
+  handlePustakaGenericItem,
+  syncWebsiteDomain,
+  syncPustakaDomain,
 };
