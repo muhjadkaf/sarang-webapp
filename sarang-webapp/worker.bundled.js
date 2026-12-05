@@ -2909,6 +2909,38 @@ async function handleSarangMemberships(request, env, url) {
   }
   return jsonBody({ items: Array.isArray(rows) ? rows : [] });
 }
+var MEMBERSHIP_ROLE_GROUPS = {
+  member: ["Sarang Semut: Member", "Semut (member)"],
+  kasir: ["Sarang Semut: Kasir"],
+  surveyor: ["Sarang Semut: Surveyor"],
+  kurir: ["Sarang Semut: Kurir"],
+  steward: ["Sarang Semut: Ratu Koloni", "Steward (Ratu)"],
+  admin: ["Sarang Semut: Admin", "Admin platform"]
+};
+async function odooRoleGroupId(env, settings, roleCode) {
+  const names = MEMBERSHIP_ROLE_GROUPS[roleCode];
+  if (!names) return null;
+  for (const name of names) {
+    const ids = await odooCall(env, settings, "res.groups", "search", [[["name", "=", name]], { limit: 1 }]);
+    if (Array.isArray(ids) && ids.length) return ids[0];
+  }
+  return null;
+}
+async function applyOdooRoleGroup(env, settings, userId, roleCode) {
+  const targetId = await odooRoleGroupId(env, settings, roleCode);
+  if (!targetId) throw new Error(`Grup Odoo untuk peran "${roleCode}" tidak ditemukan.`);
+  const users = await odooCall(env, settings, "res.users", "read", [[userId], ["group_ids"]]);
+  const current = (Array.isArray(users) && users.length ? users[0].group_ids : []) || [];
+  const roleGroups = await odooCall(env, settings, "res.groups", "search", [[
+    "|",
+    ["name", "like", "Sarang Semut:"],
+    ["privilege_id.name", "=", "Sarang Semut"]
+  ]]);
+  const roleGroupIds = new Set(Array.isArray(roleGroups) ? roleGroups : []);
+  const commands = current.filter((gid) => roleGroupIds.has(gid)).map((gid) => [3, gid]);
+  commands.push([4, targetId]);
+  await odooCall(env, settings, "res.users", "write", [[userId], { group_ids: commands }]);
+}
 async function handleSarangMembershipItem(request, env, id, action) {
   const session = await currentSession(request, env);
   if (!session) return problem2(401, "unauthenticated", "Sesi berakhir. Masuk lagi.");
@@ -2920,7 +2952,7 @@ async function handleSarangMembershipItem(request, env, id, action) {
   if (!loginRes.ok) return problem2(503, "odoo_unavailable", loginRes.message);
   let mems;
   try {
-    mems = await odooCall(env, settings, "sarang.membership", "read", [[Number(id)], ["id", "department_id"]]);
+    mems = await odooCall(env, settings, "sarang.membership", "read", [[Number(id)], ["id", "department_id", "employee_id"]]);
   } catch (e) {
     return problem2(500, "odoo_error", String(e));
   }
@@ -2942,9 +2974,19 @@ async function handleSarangMembershipItem(request, env, id, action) {
   try {
     if (action === "approve") {
       const roleCode = String(body?.role_code || "member").trim();
+      if (!Object.prototype.hasOwnProperty.call(MEMBERSHIP_ROLE_GROUPS, roleCode)) {
+        return problem2(422, "invalid_role", `Peran "${roleCode}" tidak didukung.`);
+      }
       const note = body?.note ? String(body.note) : null;
-      await odooCall(env, settings, "sarang.membership", "write", [[[Number(id)], { role_code: roleCode }]]);
+      const membershipRole = roleCode === "steward" || roleCode === "admin" ? roleCode : "member";
+      await odooCall(env, settings, "sarang.membership", "write", [[[Number(id)], { role_code: membershipRole }]]);
       await odooCall(env, settings, "sarang.membership", "action_approve", [[Number(id)]], note ? { note } : {});
+      const empId = Array.isArray(mem.employee_id) ? mem.employee_id[0] : mem.employee_id;
+      if (empId) {
+        const employees = await odooCall(env, settings, "hr.employee", "read", [[empId], ["user_id"]]);
+        const userId = Array.isArray(employees) && employees.length && employees[0].user_id ? Array.isArray(employees[0].user_id) ? employees[0].user_id[0] : employees[0].user_id : null;
+        if (userId) await applyOdooRoleGroup(env, settings, userId, roleCode);
+      }
     } else if (action === "reject") {
       const note = body?.note ? String(body.note) : null;
       await odooCall(env, settings, "sarang.membership", "action_reject", [[Number(id)]], note ? { note } : {});
@@ -3859,7 +3901,6 @@ async function handleRequest(request, env, ctx) {
       }
       if (url.pathname === "/api/settings") return handleSettings(request, env);
       if (url.pathname === "/api/sarang/token" && request.method === "POST") return handleSarangToken(request, env);
-      if (url.pathname.startsWith("/api/sarang/")) return handleSarangProxy(request, env, url);
       if (url.pathname === "/api/website/websites") return handleWebsites(request, env, url);
       if (url.pathname.startsWith("/api/website/websites/")) {
         return handleWebsiteItem(request, env, decodeURIComponent(url.pathname.slice("/api/website/websites/".length)));
@@ -3932,6 +3973,7 @@ async function handleRequest(request, env, ctx) {
           return handleSarangMembershipItem(request, env, id, action);
         }
       }
+      if (url.pathname.startsWith("/api/sarang/")) return handleSarangProxy(request, env, url);
       if (url.pathname === "/api/pustaka/books") return handlePustakaBooks(request, env, url);
       if (url.pathname.startsWith("/api/pustaka/books/")) {
         return handlePustakaBookItem(request, env, decodeURIComponent(url.pathname.slice("/api/pustaka/books/".length)));

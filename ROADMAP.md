@@ -400,3 +400,9 @@ Urutan eksekusi: Fase 0 fondasi → Fase 1 hardening → Fase 2 keuangan/crowdfu
 - `ActivitiesScreen`: tombol **Template** untuk ratu/admin; dialog daftar template dengan milestone, task (jam), dan total RAB; tombol **Buat project** (nama bisa diubah) memanggil `POST /api/sarang/project-templates/:id/create`.
 - Worker `GET /api/sarang/project-templates` kini mengembalikan detail `tasks` dan `milestones`, bukan hanya jumlah.
 - Verifikasi: `node --check`, bundle Worker, `flutter analyze` 0 error.
+
+## 21. Perbaikan Approval Peran Membership (2026-12-05)
+
+- `sarang.membership.role_code` Odoo hanya menerima `member/steward/admin`; opsi `kasir/surveyor/kurir` kini divalidasi dan dipetakan ke `member` untuk membership.
+- Peran aplikasi tetap diberikan lewat grup Odoo (`Sarang Semut: Kasir/Surveyor/Kurir/Ratu Koloni/Admin`) pada user terkait, bukan lewat `role_code`.
+- Uji: user uji dengan grup Member di-approve sebagai kasir → grup berubah ke `Sarang Semut: Kasir` (52), membership aktif `member`, employee `member`. Data uji dihapus.
