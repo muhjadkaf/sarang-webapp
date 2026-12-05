@@ -52,6 +52,8 @@ String roleLabel(String role) => switch (role) {
       'kasir' => 'Kasir',
       'surveyor' => 'Surveyor',
       'kurir' => 'Kurir',
+      'pustakawan' => 'Pustakawan',
+      'anggota' => 'Anggota',
       'semut' => 'Semut',
       _ => role,
     };

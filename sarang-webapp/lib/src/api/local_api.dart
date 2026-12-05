@@ -163,6 +163,50 @@ class LocalApi {
     await _send('DELETE', '/api/website/posts/${Uri.encodeComponent(id)}');
   }
 
+  Future<List<LocalRecord>> pustakaBooks({String? libraryId, String? query}) async {
+    final params = <String, String>{};
+    if (libraryId != null && libraryId.isNotEmpty) params['library_id'] = libraryId;
+    if (query != null && query.isNotEmpty) params['q'] = query;
+    final path = params.isEmpty
+        ? '/api/pustaka/books'
+        : '/api/pustaka/books?${params.entries.map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> savePustakaBook({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/pustaka/books' : '/api/pustaka/books/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removePustakaBook(String id) async {
+    await _send('DELETE', '/api/pustaka/books/${Uri.encodeComponent(id)}');
+  }
+
+  Future<List<LocalRecord>> pustakaLoans({String? status}) async {
+    final path = status == null || status.isEmpty
+        ? '/api/pustaka/loans'
+        : '/api/pustaka/loans?status=${Uri.encodeQueryComponent(status)}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> savePustakaLoan({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/pustaka/loans' : '/api/pustaka/loans/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removePustakaLoan(String id) async {
+    await _send('DELETE', '/api/pustaka/loans/${Uri.encodeComponent(id)}');
+  }
   void close() => _http.close();
 
   // --------------------------------------------------------------------- //

@@ -52,6 +52,7 @@ const MENUS = [
   { key: 'tracing', label: 'Tracing Namlah', subtitle: 'Serial produk & kepemilikan', category: 'Koloni', icon: 'qr_code_scanner', roles: [], dedicated: '' },
   { key: 'membership', label: 'Membership', subtitle: 'Semut terdaftar', category: 'Koloni', icon: 'group_add', roles: [], dedicated: '' },
   { key: 'pustaka', label: 'Pustaka', subtitle: 'Katalog ebook & progres baca', category: 'Komunitas', icon: 'menu_book', roles: [], dedicated: '' },
+  { key: 'pustaka_buku', label: 'Pustaka Buku', subtitle: 'Katalog & peminjaman buku', category: 'Komunitas', icon: 'local_library', roles: [], dedicated: 'pustaka_buku' },
   { key: 'website', label: 'Website', subtitle: 'Halaman & artikel Odoo', category: 'Kurasi', icon: 'language', roles: ['ratu', 'admin'], dedicated: 'website' },
   { key: 'cctv', label: 'CCTV Kios', subtitle: 'Pantau kamera kios koloni', category: 'Koloni', icon: 'videocam', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'live_console', label: 'Live Console', subtitle: 'Kontrol theater LOKAL & ALKAFF', category: 'Kurasi', icon: 'movie_filter', roles: [], dedicated: '' },
@@ -60,7 +61,7 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post']);
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine']);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
@@ -70,6 +71,17 @@ const COLLECTION_ROLES = {
   website: { read: null, write: ['admin'] },
   web_page: { read: null, write: ['ratu', 'admin'] },
   blog_post: { read: null, write: ['ratu', 'admin'] },
+  pustaka_library: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_author: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_publisher: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_category: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_book: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_copy: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_ebook: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_member: { read: null, write: ['pustakawan', 'admin'] },
+  pustaka_loan: { read: null, write: ['semut', 'anggota', 'pustakawan', 'admin'] },
+  pustaka_reservation: { read: null, write: ['semut', 'anggota', 'pustakawan', 'admin'] },
+  pustaka_fine: { read: null, write: ['pustakawan', 'admin'] },
   survey: { read: ['surveyor', 'ratu'], write: ['surveyor'] },
   validasi: { read: ['ratu'], write: ['ratu'] },
   kurasi: { read: ['ratu'], write: ['ratu'] },
@@ -521,6 +533,10 @@ const ROLE_GROUPS = new Map([
   ['sarang semut: admin', 'admin'],
   ['sarang semut: member', 'semut'],
   ['sarang semut: kurir', 'semut'],
+  ['sarang pustaka: admin', 'admin'],
+  ['sarang pustaka: pustakawan', 'pustakawan'],
+  ['sarang pustaka: anggota', 'anggota'],
+  ['sarang pustaka: tamu', 'anggota'],
   ['settings', 'admin'],
   ['access rights', 'admin'],
   // Odoo 19/20 mengganti nama grup sistem menjadi "Administrator".
@@ -529,7 +545,7 @@ const ROLE_GROUPS = new Map([
   ['erp manager', 'admin'],
 ]);
 
-const ROLE_PRECEDENCE = ['surveyor', 'ratu', 'kasir', 'admin', 'semut'];
+const ROLE_PRECEDENCE = ['admin', 'ratu', 'pustakawan', 'kasir', 'surveyor', 'anggota', 'semut'];
 
 /** Peran webapp dari nama grup Odoo pengguna (best-effort; gagal = semut). */
 async function odooRole(env, settings, uid) {
@@ -1491,6 +1507,129 @@ async function handleBlogPostItem(request, env, id, action) {
   return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
 }
 
+async function handlePustakaBooks(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'pustaka_book' AND deleted = 0 ORDER BY updated_at DESC").all();
+    let items = (rows?.results || []).map(recordFromRow);
+    const libraryId = String(url.searchParams.get('library_id') || '').trim();
+    const query = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    if (libraryId) items = items.filter((r) => String(r.data?.library_id || '') === libraryId);
+    if (query) {
+      items = items.filter((r) => {
+        const hay = [r.data?.title, r.data?.author, r.data?.category, r.data?.isbn].join(' ').toLowerCase();
+        return hay.includes(query);
+      });
+    }
+    return jsonBody({ items });
+  }
+
+  if (request.method === 'POST') {
+    if (!canUseCollection(session.role, 'pustaka_book', 'write')) {
+      return problem(403, 'forbidden', 'Peran Anda tidak boleh mengelola katalog pustaka.');
+    }
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id: body?.id, collection: 'pustaka_book', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handlePustakaBookItem(request, env, id) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record || record.collection !== 'pustaka_book') return problem(404, 'not_found', 'Buku tidak ditemukan.');
+
+  if (request.method === 'GET') return jsonBody({ record: recordFromRow(record) });
+
+  if (request.method === 'PUT') {
+    if (!canUseCollection(session.role, 'pustaka_book', 'write')) return problem(403, 'forbidden', 'Peran Anda tidak boleh mengubah katalog pustaka.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id, collection: 'pustaka_book', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'DELETE') {
+    if (!canUseCollection(session.role, 'pustaka_book', 'write')) return problem(403, 'forbidden', 'Peran Anda tidak boleh menghapus buku.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handlePustakaLoans(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'pustaka_loan' AND deleted = 0 ORDER BY updated_at DESC").all();
+    let items = (rows?.results || []).map(recordFromRow);
+    const status = String(url.searchParams.get('status') || '').trim().toLowerCase();
+    if (status) items = items.filter((r) => String(r.data?.status || '').toLowerCase() === status);
+    return jsonBody({ items });
+  }
+
+  if (request.method === 'POST') {
+    if (!canUseCollection(session.role, 'pustaka_loan', 'write')) {
+      return problem(403, 'forbidden', 'Peran Anda tidak boleh membuat peminjaman.');
+    }
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id: body?.id, collection: 'pustaka_loan', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handlePustakaLoanItem(request, env, id) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record || record.collection !== 'pustaka_loan') return problem(404, 'not_found', 'Peminjaman tidak ditemukan.');
+
+  if (request.method === 'GET') return jsonBody({ record: recordFromRow(record) });
+
+  if (request.method === 'PUT') {
+    if (!canUseCollection(session.role, 'pustaka_loan', 'write')) return problem(403, 'forbidden', 'Peran Anda tidak boleh mengubah peminjaman.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id, collection: 'pustaka_loan', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'DELETE') {
+    if (!canUseCollection(session.role, 'pustaka_loan', 'write')) return problem(403, 'forbidden', 'Peran Anda tidak boleh menghapus peminjaman.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
 async function handleDelete(request, env, id) {
   const session = await currentSession(request, env);
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
@@ -2123,6 +2262,16 @@ export default {
           if (request.method === 'GET' || request.method === 'PUT' || request.method === 'DELETE') {
             return handleBlogPostItem(request, env, id, '');
           }
+        }
+
+        // Pustaka domain (katalog buku & peminjaman)
+        if (url.pathname === '/api/pustaka/books') return handlePustakaBooks(request, env, url);
+        if (url.pathname.startsWith('/api/pustaka/books/')) {
+          return handlePustakaBookItem(request, env, decodeURIComponent(url.pathname.slice('/api/pustaka/books/'.length)));
+        }
+        if (url.pathname === '/api/pustaka/loans') return handlePustakaLoans(request, env, url);
+        if (url.pathname.startsWith('/api/pustaka/loans/')) {
+          return handlePustakaLoanItem(request, env, decodeURIComponent(url.pathname.slice('/api/pustaka/loans/'.length)));
         }
         return problem(404, 'not_found', 'Rute API tidak dikenal.');
       } catch (error) {
