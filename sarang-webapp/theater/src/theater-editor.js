@@ -19,7 +19,7 @@ const OBJECT_TYPES = {
   plane: { label: 'Bidang', make: () => new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide })) },
 };
 
-export function createTheaterEditor({ world, canvas }) {
+export function createTheaterEditor({ world, canvas, onEditChange = null }) {
   const scene = world.threeScene;
   const camera = world.camera3d;
   const group = world.editorGroup;
@@ -844,6 +844,8 @@ export function createTheaterEditor({ world, canvas }) {
       if (!editMode) deselect();
       else setPanelCollapsed(false);
       canvas.style.cursor = editMode ? 'crosshair' : '';
+      world.setEditing?.(editMode);
+      if (typeof onEditChange === 'function') onEditChange(editMode);
       updatePanel();
       audio.playClick();
     } else if (add) {
@@ -965,8 +967,8 @@ export function createTheaterEditor({ world, canvas }) {
   updatePanel();
 
   return {
-    enterEdit() { editMode = true; setPanelCollapsed(false); updatePanel(); },
-    exitEdit() { editMode = false; deselect(); stopPreview(); updatePanel(); },
+    enterEdit() { editMode = true; world.setEditing?.(true); if (typeof onEditChange === 'function') onEditChange(true); setPanelCollapsed(false); updatePanel(); },
+    exitEdit() { editMode = false; world.setEditing?.(false); if (typeof onEditChange === 'function') onEditChange(false); deselect(); stopPreview(); updatePanel(); },
     isEdit() { return editMode; },
     getLayout: serializePrimitives,
     getOverrides: () => Object.fromEntries(overrides),

@@ -131,7 +131,15 @@ const world = webglOk
 let theaterEditor = null;
 if (webglOk) {
   try {
-    theaterEditor = createTheaterEditor({ world, canvas });
+    let autoBeforeEdit = true;
+    theaterEditor = createTheaterEditor({
+      world,
+      canvas,
+      onEditChange: (editing) => {
+        if (editing) { autoBeforeEdit = auto; auto = false; stopMixTimer(); }
+        else { auto = autoBeforeEdit; }
+      },
+    });
     // Hook baca-saja untuk memeriksa jangkauan editor dari konsol/dev.
     if (params.get('debug') === '1') {
       window.__theaterEditor = theaterEditor;
@@ -1022,6 +1030,7 @@ async function refreshLiveIndicator() {
 
 async function poll() {
   if (polling) return;
+  if (theaterEditor?.isEdit()) return;
   polling = true;
   try {
     const commands = await bus.pollCommands();
