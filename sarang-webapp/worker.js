@@ -385,11 +385,11 @@ function setSetting(env, key, value) {
     .run();
 }
 
-async function sarangApiCall(env, settings, path, method = 'GET', body = null) {
+async function sarangApiCall(env, settings, path, method = 'GET', body = null, extraHeaders = {}) {
   const base = String(settings['sarang.api.url'] || '').replace(/\/$/, '');
   if (!base) throw new Error('URL Sarang API belum diisi.');
   const token = settings['sarang.api.token'];
-  const headers = { accept: 'application/json' };
+  const headers = { accept: 'application/json', ...extraHeaders };
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== null) headers['content-type'] = 'application/json';
   const response = await fetchWithTimeout(`${base}${path}`, {
@@ -435,8 +435,11 @@ async function handleSarangProxy(request, env, url) {
   if (request.method !== 'GET' && request.method !== 'DELETE') {
     try { body = await request.json(); } catch { body = null; }
   }
+  const extraHeaders = {};
+  const idempotencyKey = request.headers.get('Idempotency-Key') || request.headers.get('idempotency-key');
+  if (idempotencyKey) extraHeaders['Idempotency-Key'] = idempotencyKey;
   try {
-    const result = await sarangApiCall(env, settings, target, request.method, body);
+    const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
     return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
