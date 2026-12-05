@@ -3144,6 +3144,7 @@ export function createWorld(canvas, {
   }
 
   const clock = new THREE.Clock();
+  let editing = false;
   const frameBudget = 1 / preset.fps;
   const minRatio = Math.max(1, preset.pixelRatio - 0.5);
   let pendingTime = 0;
@@ -3156,6 +3157,12 @@ export function createWorld(canvas, {
     const frameTime = pendingTime;
     const dt = Math.min(frameTime, 0.05);
     pendingTime = 0;
+    if (editing) {
+      // Mode edit: bekukan animasi dunia agar objek yang dipilih tidak
+      // bergerak/berputar, sehingga posisinya bisa diubah dengan presisi.
+      renderer.render(scene, camera);
+      return;
+    }
     sceneTime += dt;
     if (gltfMixer) gltfMixer.update(dt);
     for (let i = scriptedAnims.length - 1; i >= 0; i--) {
@@ -3504,6 +3511,8 @@ export function createWorld(canvas, {
     get camera3d() { return camera; },
     get renderer3d() { return renderer; },
     get editorGroup() { return editorGroup; },
+    setEditing(value) { editing = Boolean(value); },
+    get editing() { return editing; },
     dispose() {
       clearProcessTimer();
       canvas.removeEventListener('click', handleStageClick);
