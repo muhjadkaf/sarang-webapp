@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../app.dart';
+import 'freebuff_register_screen.dart';
 import '../theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -46,6 +47,12 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _openFreebuff() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const FreebuffRegisterScreen()),
+    );
   }
 
   @override
@@ -115,6 +122,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: _busy
                             ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
                             : const Text('Masuk'),
+                      ),
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _openFreebuff,
+                        icon: const Icon(Icons.login),
+                        label: const Text('Daftar koloni via Freebuff (Google)'),
                       ),
                       const SizedBox(height: 14),
                       Text(

@@ -1,0 +1,14 @@
+{
+  "name": "sarang-webapp-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:worker": "esbuild worker.js --bundle --outfile=worker.bundled.js --format=esm --platform=browser --target=es2022"
+  },
+  "dependencies": {
+    "@freebuff/auth": "^0.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

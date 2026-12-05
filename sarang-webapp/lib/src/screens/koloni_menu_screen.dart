@@ -48,12 +48,25 @@ class _KoloniMenuScreenState extends State<KoloniMenuScreen> {
   bool _loading = true;
   String? _error;
   String _filter = 'Semua';
+  int _pendingCount = 0;
 
   @override
   void initState() {
     super.initState();
     _search.addListener(_onSearchChanged);
     _load();
+    final role = AppScope.of(context).user?.role ?? '';
+    if (role == 'ratu' || role == 'admin') _loadPendingCount();
+  }
+
+  Future<void> _loadPendingCount() async {
+    try {
+      final items = await AppScope.of(context).api.sarangMemberships(status: 'pending');
+      if (!mounted) return;
+      setState(() => _pendingCount = items.length);
+    } catch (_) {
+      // ignore
+    }
   }
 
   void _onSearchChanged() => setState(() {});
@@ -341,6 +354,17 @@ class _KoloniMenuScreenState extends State<KoloniMenuScreen> {
             ],
           ),
         ),
+        if (_pendingCount > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Card(
+              child: ListTile(
+                leading: const Icon(Icons.pending_actions),
+                title: Text('$_pendingCount permintaan akses menunggu'),
+                subtitle: const Text('Buka tab Membership untuk memvalidasi.'),
+              ),
+            ),
+          ),
         const Divider(height: 1),
         Expanded(child: _body(visible)),
       ],

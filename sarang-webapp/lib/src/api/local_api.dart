@@ -163,6 +163,108 @@ class LocalApi {
     await _send('DELETE', '/api/website/posts/${Uri.encodeComponent(id)}');
   }
 
+  Future<List<LocalRecord>> webGalleries({String? websiteId}) async {
+    final path = websiteId == null || websiteId.isEmpty
+        ? '/api/website/galleries'
+        : '/api/website/galleries?website_id=${Uri.encodeQueryComponent(websiteId)}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> saveWebGallery({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/website/galleries' : '/api/website/galleries/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<LocalRecord> setWebGalleryPublished(String id, bool published) async {
+    final body = await _send('POST', '/api/website/galleries/${Uri.encodeComponent(id)}/${published ? 'publish' : 'unpublish'}');
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removeWebGallery(String id) async {
+    await _send('DELETE', '/api/website/galleries/${Uri.encodeComponent(id)}');
+  }
+
+  Future<List<LocalRecord>> projectActivities({String? websiteId, String? colonyCode}) async {
+    final params = <String, String>{};
+    if (websiteId != null && websiteId.isNotEmpty) params['website_id'] = websiteId;
+    if (colonyCode != null && colonyCode.isNotEmpty) params['colony_code'] = colonyCode;
+    final path = params.isEmpty
+        ? '/api/website/projects'
+        : '/api/website/projects?${params.entries.map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> saveProjectActivity({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/website/projects' : '/api/website/projects/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<LocalRecord> setProjectActivityPublished(String id, bool published) async {
+    final body = await _send('POST', '/api/website/projects/${Uri.encodeComponent(id)}/${published ? 'publish' : 'unpublish'}');
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removeProjectActivity(String id) async {
+    await _send('DELETE', '/api/website/projects/${Uri.encodeComponent(id)}');
+  }
+
+  Future<List<Map<String, dynamic>>> sarangMemberships({String? colonyCode, String? status}) async {
+    final params = <String, String>{};
+    if (colonyCode != null && colonyCode.isNotEmpty) params['colony_code'] = colonyCode;
+    if (status != null && status.isNotEmpty) params['status'] = status;
+    final path = params.isEmpty
+        ? '/api/sarang/memberships'
+        : '/api/sarang/memberships?${params.entries.map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> sarangProjectTemplates() async {
+    final body = await _send('GET', '/api/sarang/project-templates');
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<Map<String, dynamic>> createProjectFromTemplate(String templateId, {required String name, String? dateStart, String? date}) async {
+    final body = await _send('POST', '/api/sarang/project-templates/${Uri.encodeComponent(templateId)}/create', payload: {
+      'name': name,
+      if (dateStart != null) 'date_start': dateStart,
+      if (date != null) 'date': date,
+    });
+    return Map<String, dynamic>.from(body['project'] as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> approveSarangMembership(String id, {String roleCode = 'member', String? note}) async {
+    final body = await _send('POST', '/api/sarang/memberships/${Uri.encodeComponent(id)}/approve',
+        payload: {'role_code': roleCode, if (note != null) 'note': note});
+    return Map<String, dynamic>.from(body['record'] as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> rejectSarangMembership(String id, {String? note}) async {
+    final body = await _send('POST', '/api/sarang/memberships/${Uri.encodeComponent(id)}/reject',
+        payload: {if (note != null) 'note': note});
+    return Map<String, dynamic>.from(body['record'] as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> blockSarangMembership(String id, {String? note}) async {
+    final body = await _send('POST', '/api/sarang/memberships/${Uri.encodeComponent(id)}/block',
+        payload: {if (note != null) 'note': note});
+    return Map<String, dynamic>.from(body['record'] as Map? ?? const {});
+  }
+
   Future<List<LocalRecord>> pustakaBooks({String? libraryId, String? query}) async {
     final params = <String, String>{};
     if (libraryId != null && libraryId.isNotEmpty) params['library_id'] = libraryId;

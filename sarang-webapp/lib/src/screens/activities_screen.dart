@@ -78,6 +78,126 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     }
   }
 
+  bool get _canManageTemplates {
+    final role = AppScope.of(context).user?.role ?? '';
+    return role == 'ratu' || role == 'admin';
+  }
+
+  static String _rupiah(num value) {
+    final s = value.round().toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
+      buf.write(s[i]);
+    }
+    return 'Rp ${buf.toString()}';
+  }
+
+  Future<void> _openTemplates() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final templates = await AppScope.of(context).api.sarangProjectTemplates();
+      if (!mounted) return;
+      if (templates.isEmpty) {
+        messenger.showSnackBar(const SnackBar(content: Text('Belum ada template project.')));
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Template project'),
+          content: SizedBox(
+            width: 680,
+            height: 520,
+            child: ListView.separated(
+              itemCount: templates.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (_, i) {
+                final t = templates[i];
+                final tasks = (t['tasks'] as List? ?? const []).whereType<Map>().toList();
+                final milestones = (t['milestones'] as List? ?? const []).whereType<Map>().toList();
+                return ExpansionTile(
+                  leading: const Icon(Icons.assignment_outlined),
+                  title: Text('${t['name'] ?? ''}'),
+                  subtitle: Text('${tasks.length} task · ${milestones.length} milestone · RAB ${_rupiah((t['rab_total'] as num?) ?? 0)}'),
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (milestones.isNotEmpty) ...[
+                      const Text('Milestone', style: TextStyle(fontWeight: FontWeight.bold)),
+                      for (final m in milestones)
+                        ListTile(dense: true, leading: const Icon(Icons.flag_outlined, size: 18), title: Text('${m['name'] ?? ''}'), subtitle: Text('${m['deadline'] ?? ''}')),
+                    ],
+                    if (tasks.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      const Text('Task', style: TextStyle(fontWeight: FontWeight.bold)),
+                      for (final task in tasks)
+                        ListTile(dense: true, leading: const Icon(Icons.check_circle_outline, size: 18), title: Text('${task['name'] ?? ''}'), subtitle: Text('${task['allocated_hours'] ?? 0} jam')),
+                    ],
+                    if ((t['rab_lines'] as List? ?? const []).isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      const Text('RAB', style: TextStyle(fontWeight: FontWeight.bold)),
+                      for (final line in (t['rab_lines'] as List).whereType<Map>())
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.payments_outlined, size: 18),
+                          title: Text('${line['name'] ?? ''}'),
+                          trailing: Text(_rupiah((line['planned_amount'] as num?) ?? 0)),
+                        ),
+                    ],
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          final created = await _createFromTemplate(t, ctx);
+                          if (created && ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                        icon: const Icon(Icons.add_task, size: 18),
+                        label: const Text('Buat project'),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup'))],
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Gagal memuat template: $e')));
+    }
+  }
+
+  Future<bool> _createFromTemplate(Map<String, dynamic> template, BuildContext ctx) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final api = AppScope.of(context).api;
+    if (!ctx.mounted) return false;
+    final nameCtrl = TextEditingController(text: '${template['name'] ?? ''}'.replaceFirst('Canapena — ', ''));
+    final name = await showDialog<String>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        title: const Text('Buat project dari template'),
+        content: TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama project')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(dctx, nameCtrl.text.trim()), child: const Text('Buat')),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (name == null || name.isEmpty) return false;
+    try {
+      final project = await api.createProjectFromTemplate('${template['id']}', name: name);
+      messenger.showSnackBar(SnackBar(content: Text('Project dibuat: ${project['name'] ?? name}')));
+      return true;
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Gagal membuat project: $e')));
+      return false;
+    }
+  }
+
   Future<void> _move(LocalRecord record, String status) async {
     try {
       await AppScope.of(context).saveRecord('aktivitas', id: record.id, data: {...record.data, 'status': status});
@@ -142,6 +262,13 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                   ],
                 ),
               ),
+              if (_canManageTemplates)
+                OutlinedButton.icon(
+                  onPressed: _loading ? null : _openTemplates,
+                  icon: const Icon(Icons.library_books_outlined, size: 18),
+                  label: const Text('Template'),
+                ),
+              const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: _loading ? null : _create,
                 icon: const Icon(Icons.add, size: 18),

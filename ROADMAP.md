@@ -263,6 +263,17 @@ Aturan keamanan:
 
 Dokumen ini adalah rencana kerja, bukan bukti implementasi. Yang sudah diverifikasi saat ini hanya pemeriksaan teknis Fase 1 website di Sarang Webapp (`node --check`, `flutter analyze`, `flutter build web --release`). Sinkronisasi Odoo, uji peran, mode luring, dan deploy belum diverifikasi. Jangan anggap fase selesai sampai kriteria sukses dan exit criteria terpenuhi.
 
+## 13. Konsolidasi Menu (usulan — 2026-12-05)
+
+Rencana penyatuan menu mini-app yang fungsinya tumpang tindih agar satu entry point per domain. Detail lengkap: artifact "Consolidated Menu Plan — sarang-webapp".
+
+- **Fase 4.5 — Konsolidasi Menu (Menu Consolidation)**, estimasi 5 minggu, status: in progress (M1–M7 selesai; M6 Akun belum).
+- Prasyarat: Fase 1 website selesai verifikasi; Fase 2 Pustaka stabil (hub Pustaka bergantung pada layar pustaka).
+- Target: 12 menu top-level (Beranda, Niaga, Mobilitas, Aktivitas, Misi, Koloni, Komunitas, Pustaka, QR & Tracing, Teater, Website, Akun Saya) dengan tab per domain.
+- Gate: tidak boleh menghapus endpoint/collection lama sampai semua tab terverifikasi; deep-link lama harus redirect.
+- Exit criteria: semua fitur lama tetap dapat diakses via tab, `flutter analyze` 0 error, uji peran per tab.
+- Catatan: item ini tidak mengubah arsitektur (Odoo source of truth, Worker mirror, offline-first) — hanya penyatuan UI. Tetap patuhi gate peran di Worker.
+
 ## 12. Timeline pekerjaan (log)
 
 Catatan pekerjaan yang telah dilakukan, diurutkan kronologis. Diperbarui setiap ada pekerjaan baru.
@@ -274,6 +285,7 @@ Catatan pekerjaan yang telah dilakukan, diurutkan kronologis. Diperbarui setiap 
 | 2026-12-05 | Channel sinkron pustaka (`syncPustakaDomain`) + helper `isDedicatedSyncCollection` + verifikasi peran ad-hoc (0 kegagalan) | working tree (uncommitted) |
 | 2026-12-05 | Clone repo SARANG-SEMUT ke folder `SARANG-SEMUT/` untuk pengembangan modul Odoo | done (zip extract, git lokal + remote origin) |
 | 2026-12-05 | Sinkronisasi file `ROADMAP.md` repo dengan dokumen roadmap ini | done |
+| 2026-12-05 | Fase 4.5: tambah entity Galeri (web_gallery) pada modul Website (Worker endpoint + sync generik + Flutter tab) untuk situs Canapena (artikel + galeri) | working tree (uncommitted) |
 | 2026-12-05 | Fase 2 Pustaka: modul Odoo `sarang_pustaka` (11 model + ACL + views) | commit `2b66f91` di repo SARANG-SEMUT |
 | 2026-12-05 | Fase 2 Pustaka: endpoint Worker generik `/api/pustaka/*` (library, author, publisher, category, copy, ebook, member, reservation, fine) + menu baru | working tree (uncommitted) |
 | 2026-12-05 | Perbarui `PARITY.md` (section 6 Pustaka) + verifikasi `sarang_theater` compile | done |
@@ -291,3 +303,100 @@ Catatan pekerjaan yang telah dilakukan, diurutkan kronologis. Diperbarui setiap 
 | 2026-12-05 | Sinkronisasi tulis: missions (create/transition) + theaters (create/publish scene) via gateway | working tree (uncommitted) |
 | 2026-12-05 | Audit sinkronisasi: Idempotency-Key pada mutasi gateway; modul read-only didokumentasikan | working tree (uncommitted) |
 | 2026-12-05 | Inventori sinkronisasi final di PARITY.md (section 9) | working tree (uncommitted) |
+| 2026-12-05 | Fase B: collection `project_activity` (RAB/budget, funding target/raised, tab Proyek) + link analytic/account_budget | working tree (uncommitted) |
+| 2026-12-05 | Odoo: koloni Canapena (partner Yayasan, analytic, department aktif, user Dewi/ratu, employee, 4 template, website canapena.lokal.or.id) | done (shell superuser) |
+| 2026-12-05 | Worker: endpoint `/api/sarang/memberships` (list/approve/reject/block) + gate ratu/admin per koloni | working tree (uncommitted) |
+| 2026-12-05 | Freebuff register → `sarang.membership` pending; Membership UI permintaan akses + pilih peran; badge pending di Koloni hub/menu | working tree (uncommitted) |
+
+
+## 14. Fase B/C — Koloni Canapena & Pengelolaan Izin Ratu (2026-12-05)
+
+### Tujuan
+- Menyediakan situs publik Koloni Canapena (artikel, galeri, proyek aktivitas dengan RAB/budget, crowdfunding) yang dikelola Ratu Dewi.
+- Menyelaraskan menu Koloni dan validasi izin Ratu ketika ada Semut ID baru yang meminta akses peran baru.
+
+### Status
+- Odoo data: selesai (koloni aktif, ratu Dewi, template, website).
+- App/Worker: selesai (project_activity, sarang memberships, UI approval, badge, gate per koloni).
+- Verifikasi: `node --check`, `flutter analyze` 0 error, `compileall addons` OK.
+
+### Rencana lanjutan (belum diimplementasi)
+- Fase C: jurnal donasi/pengeluaran aktual + progress crowdfunding otomatis dari Odoo.
+- Sinkronisasi `sarang.membership` ke D1 mirror (saat ini proxy Odoo langsung).
+- Halaman publik Canapena di Cloudflare (`canapena.lokal.or.id`) sesuai domain terpisah.
+
+## 15. Fase C & Hardening — Keputusan (2026-12-05)
+
+### Keputusan dari wawancara
+- Prioritas 2-4 minggu: **Crowdfunding & akuntansi** (donasi, jurnal, RAB aktual).
+- Akses user baru: akses dasar langsung + kenaikan peran butuh approval Ratu (direkomendasikan).
+- Pembayaran crowdfunding: **belum diputuskan** (sementara manual transfer + verifikasi admin).
+- Hosting Odoo: **satu instance multi-koloni**.
+- Pengujian sebelum deploy: **unit + integration minimal**.
+- Pilot awal: **hanya Ratu Dewi (Canapena)**.
+
+### Kritik & risiko utama
+1. **Akuntansi donasi** belum ada model pembayaran/rekonsiliasi; progress crowdfunding masih manual.
+2. **ACL Odoo** (record rules) belum membatasi ratu hanya koloninya; saat ini app gate, tapi Odoo UI bisa bocor.
+3. **Offline-first/conflict resolution** project_activity & membership belum didefinisikan (mirror vs source).
+4. **Tidak ada tes otomatis** (Worker/Flutter) dan tidak ada backup/monitoring.
+5. **Domain publik** `canapena.lokal.or.id` belum dideploy/ diverifikasi (proyek Cloudflare terpisah).
+6. **Audit trail** approval ada di Odoo event tapi belum ditampilkan di app.
+
+### Rencana Fase C (solid)
+1. **Model donasi**: produk donasi + jurnal + analytic per proyek; pencatatan donasi manual (transfer) dengan verifikasi admin; progress `funding_raised` dihitung dari jurnal.
+2. **Worker**: endpoint ringkasan donasi per proyek (proxy Odoo `account.move`/payment) dengan gate koloni; cache singkat untuk read.
+3. **Flutter**: tab Proyek menampilkan progress real; form pencatatan donasi (admin/ratu); riwayat donasi.
+4. **Keamanan**: record rules Odoo per koloni; rate limit endpoint sensitif; simpan token aman; backup D1 & Odoo DB.
+5. **Testing**: unit test handler Worker (node) + widget test Flutter minimal; smoke test alur approval & donasi.
+6. **Deploy**: preview Cloudflare dulu, verifikasi auth/data, lalu production setelah pilot Canapena stabil.
+
+### Exit criteria Fase C
+- Donasi manual dapat dicatat dan tercermin di progress proyek.
+- Jurnal Odoo terkait donasi/pengeluaran per proyek dapat diaudit.
+- Ratu Dewi dapat mengelola proyek & menyetujui akses peran dari koloninya.
+- `node --check`, `flutter analyze` 0 error, tes minimal lulus.
+
+## 16. Stress Test & Roadmap Solid (2026-12-05)
+
+Hasil wawancara dan kritik lengkap ada di artifact “Roadmap Sarang Webapp & Modul Sarang Semut (Odoo 20)”.
+
+Keputusan kunci:
+- Odoo = sumber kebenaran data bisnis; Worker/D1 hanya cache/proxy.
+- Offline hanya baca (tanpa tulis transaksi offline).
+- Donasi manual: transfer + bukti upload + verifikasi admin.
+- Ratu penuh di koloninya; multi-ratu per koloni + fallback admin.
+- Satu Semut ID lintas koloni (employee per koloni, user_id sama).
+- Modul Odoo diposisikan sebagai produk umum.
+- Go-live Canapena setelah hardening & tes (1–2 bulan).
+- Risiko utama: adopsi Ratu.
+
+Urutan eksekusi: Fase 0 fondasi → Fase 1 hardening → Fase 2 keuangan/crowdfunding → Fase 3 deploy publik → Fase 4 adopsi → Fase 5 productization.
+
+## 17. Fase 0 — Fondasi (2026-12-05)
+
+- ADR matriks otoritas data: `docs/adr/0001-data-authority-matrix.md`.
+- Review kode awal: temuan dual-write, validasi analytic, rate limit, tes.
+- CI minimal: `.github/workflows/ci.yml` (node --check + build, flutter analyze, compileall).
+- Skrip lokal: `scripts/ci/check.sh`.
+- Verifikasi lokal: `bash scripts/ci/check.sh` → lulus (0 error).
+
+## 18. Template Project Odoo untuk Canapena (2026-12-05)
+
+- 4 template project (`project.project` is_template=True): Santunan Anak Yatim, Pembangunan TPQ, Crowdfunding Ramadhan, Laporan & Audit Tahunan.
+- Setiap template memiliki task, milestone, analytic account, dan RAB (`budget.budget` + `budget.lines`).
+- Jalur resmi Odoo: `project.project.action_create_from_template(values)` — terverifikasi menyalin task & milestone ke project baru (uji lalu hapus).
+- Worker: `GET /api/sarang/project-templates` dan `POST /api/sarang/project-templates/:id/create` (gate ratu/admin, validasi koloni ratu).
+- Catatan: analytic account/RAB masih per template (dipakai bersama project turunan); isolasi per project/koloni menyusul di Fase C.
+
+## 19. Isolasi RAB per Project (2026-12-05)
+
+- `POST /api/sarang/project-templates/:id/create` kini membuat analytic account baru per project dan menyalin seluruh budget line template ke akun tersebut.
+- Project baru diarahkan ke analytic account-nya sendiri; RAB baru dibuat dengan nama `RAB — <nama project>`.
+- Uji dua project dari template Santunan: analytic account 11 vs 12, budget 5 vs 6, total RAB masing-masing Rp 18.000.000, budget line terpisah per akun. Project/akun/budget uji dihapus.
+
+## 20. Picker Template di Menu Aktivitas (2026-12-05)
+
+- `ActivitiesScreen`: tombol **Template** untuk ratu/admin; dialog daftar template dengan milestone, task (jam), dan total RAB; tombol **Buat project** (nama bisa diubah) memanggil `POST /api/sarang/project-templates/:id/create`.
+- Worker `GET /api/sarang/project-templates` kini mengembalikan detail `tasks` dan `milestones`, bukan hanya jumlah.
+- Verifikasi: `node --check`, bundle Worker, `flutter analyze` 0 error.

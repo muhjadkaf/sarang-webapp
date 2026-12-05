@@ -1,50 +1,40 @@
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
+import 'aktivitas_hub_screen.dart';
+import 'qr_tracing_hub_screen.dart';
+import 'teater_hub_screen.dart';
+import 'pustaka_hub_screen.dart';
+import 'koloni_hub_screen.dart';
+import 'misi_hub_screen.dart';
+import 'mobilitas_hub_screen.dart';
+import 'niaga_hub_screen.dart';
 import 'website_screen.dart';
-import 'pustaka_book_screen.dart';
 import 'sarang_api_screen.dart';
-import 'sarang_resources_screen.dart';
-import 'sarang_missions_screen.dart';
-import 'sarang_products_screen.dart';
-import 'sarang_events_screen.dart';
-import 'sarang_qr_screen.dart';
-import 'sarang_colony_screen.dart';
-import 'sarang_theaters_screen.dart';
+
+
 import '../app.dart';
 import '../format.dart';
 import '../widgets/menu_icon.dart';
 import '../widgets/status_views.dart';
-import 'activities_screen.dart';
 import 'authenticator_menu_screen.dart';
-import 'barang_bekas_menu_screen.dart';
-import 'cashier_screen.dart';
-import 'catalog_menu_screen.dart';
-import 'cctv_menu_screen.dart';
+
+
+
 import 'collection_screen.dart';
-import 'ewallet_menu_screen.dart';
-import 'jejaring_menu_screen.dart';
-import 'koloni_menu_screen.dart';
+
 import 'komunitas_menu_screen.dart';
-import 'kurasi_menu_screen.dart';
-import 'live_console_screen.dart';
-import 'live_theater_screen.dart';
-import 'map_screen.dart';
-import 'membership_menu_screen.dart';
-import 'misi_menu_screen.dart';
-import 'ojek_menu_screen.dart';
-import 'paket_menu_screen.dart';
-import 'peta_trip_menu_screen.dart';
-import 'pustaka_menu_screen.dart';
-import 'qr_menu_screen.dart';
+
+
+
+
+
 import 'settings_screen.dart';
 import 'survey_screen.dart';
-import 'theater_editor_screen.dart';
-import 'tiket_kereta_menu_screen.dart';
-import 'toko_menu_screen.dart';
-import 'tracing_menu_screen.dart';
-import 'transportasi_menu_screen.dart';
-import 'validasi_menu_screen.dart';
+
+
+
+
 import 'wa_log_menu_screen.dart';
 
 /// Beranda: semua menu Namlah, status sinkron Odoo, dan angka ringkas cermin.
@@ -177,46 +167,54 @@ class _BerandaScreenState extends State<BerandaScreen> {
 
   void _pushMenu(BuildContext context, MenuEntry menu) {
     final Widget page = switch (menu.key) {
-      'peta' => const MapScreen(),
-      'aktivitas' => const ActivitiesScreen(),
-      'kasir' => const CashierScreen(),
+      'peta' => const MobilitasHubScreen(initialTab: 0),
+      'aktivitas' => const AktivitasHubScreen(initialTab: 0),
+      'kasir' => const NiagaHubScreen(initialTab: 6),
       'survey' => const SurveyScreen(),
       'akun' => const SettingsScreen(),
-      'katalog' || 'jastip' => CatalogMenuScreen(menu: menu),
-      'pindai_qr' || 'qr' => QrMenuScreen(menu: menu),
-      'tracing' => TracingMenuScreen(menu: menu),
-      'live_console' => LiveConsoleMenuScreen(menu: menu),
-      'live_theater' => LiveTheaterMenuScreen(menu: menu),
-      'theater_editor' => TheaterEditorMenuScreen(menu: menu),
-      'validasi' => ValidasiMenuScreen(menu: menu),
-      'misi' => MisiMenuScreen(menu: menu),
+      'katalog' || 'jastip' => const NiagaHubScreen(initialTab: 0),
+      'qr_tracing' => const QrTracingHubScreen(initialTab: 0),
+      'pindai_qr' || 'qr' => const QrTracingHubScreen(initialTab: 1),
+      'tracing' => const QrTracingHubScreen(initialTab: 2),
+      'teater' => const TeaterHubScreen(initialTab: 0),
+      'live_console' => const TeaterHubScreen(initialTab: 0),
+      'live_theater' => const TeaterHubScreen(initialTab: 2),
+      'theater_editor' => const TeaterHubScreen(initialTab: 1),
+      'validasi' => const NiagaHubScreen(initialTab: 3),
+      'misi' => const MisiHubScreen(initialTab: 0),
       'komunitas' => KomunitasMenuScreen(menu: menu),
-      'kurasi' => KurasiMenuScreen(menu: menu),
-      'toko' => TokoMenuScreen(menu: menu),
-      'paket' => PaketMenuScreen(menu: menu),
-      'transportasi' => TransportasiMenuScreen(menu: menu),
-      'ojek' => OjekMenuScreen(menu: menu),
-      'peta_trip' => PetaTripMenuScreen(menu: menu),
-      'ewallet' => EWalletMenuScreen(menu: menu),
-      'barang_bekas' => BarangBekasMenuScreen(menu: menu),
-      'tiket_kereta' => TiketKeretaMenuScreen(menu: menu),
+      'pustaka_library' => const PustakaHubScreen(initialTab: 2),
+      'pustaka_member' => const PustakaHubScreen(initialTab: 3),
+      'pustaka_reservation' => const PustakaHubScreen(initialTab: 4),
+      'pustaka_fine' => const PustakaHubScreen(initialTab: 5),
+      'kurasi' => const NiagaHubScreen(initialTab: 2),
+      'toko' => const NiagaHubScreen(initialTab: 1),
+      'paket' => const NiagaHubScreen(initialTab: 7),
+      'transportasi' => const MobilitasHubScreen(initialTab: 1),
+      'ojek' => const MobilitasHubScreen(initialTab: 2),
+      'peta_trip' => const MobilitasHubScreen(initialTab: 3),
+      'ewallet' => const NiagaHubScreen(initialTab: 8),
+      'barang_bekas' => const NiagaHubScreen(initialTab: 8),
+      'tiket_kereta' => const MobilitasHubScreen(initialTab: 4),
       'wa_log' => WALogMenuScreen(menu: menu),
       'authenticator' => AuthenticatorMenuScreen(menu: menu),
-      'jejaring' => JejaringMenuScreen(menu: menu),
-      'koloni' => KoloniMenuScreen(menu: menu),
-      'membership' => MembershipMenuScreen(menu: menu),
-      'pustaka' => PustakaMenuScreen(menu: menu),
-      'pustaka_buku' => const PustakaBookScreen(),
+      'jejaring' => const KoloniHubScreen(initialTab: 1),
+      'koloni' => const KoloniHubScreen(initialTab: 4),
+      'membership' => const KoloniHubScreen(initialTab: 2),
+      'pustaka' => const PustakaHubScreen(initialTab: 0),
+      'pustaka_buku' => const PustakaHubScreen(initialTab: 1),
       'website' => const WebsiteScreen(),
       'sarang_api' => const SarangApiScreen(),
-      'sarang_resources' => const SarangResourcesScreen(),
-      'sarang_missions' => const SarangMissionsScreen(),
-      'sarang_products' => const SarangProductsScreen(),
-      'sarang_events' => const SarangEventsScreen(),
-      'sarang_qr' => const SarangQrScreen(),
-      'sarang_colony' => const SarangColonyScreen(),
-      'sarang_theaters' => const SarangTheatersScreen(),
-      'cctv' => CCTVMenuScreen(menu: menu),
+      'sarang_resources' => const NiagaHubScreen(initialTab: 4),
+      'sarang_missions' => const MisiHubScreen(initialTab: 1),
+      'sarang_products' => const NiagaHubScreen(initialTab: 5),
+      'sarang_events' => const AktivitasHubScreen(initialTab: 1),
+      'sarang_qr' => const QrTracingHubScreen(initialTab: 3),
+      'sarang_colony' => const KoloniHubScreen(initialTab: 0),
+      'sarang_theaters' => const TeaterHubScreen(initialTab: 3),
+      'cctv' => const KoloniHubScreen(initialTab: 3),
+      'niaga' => const NiagaHubScreen(),
+      'mobilitas' => const MobilitasHubScreen(),
       _ => CollectionScreen(menu: menu),
     };
     Navigator.of(context).push(

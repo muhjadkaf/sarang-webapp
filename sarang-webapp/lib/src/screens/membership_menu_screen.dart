@@ -47,12 +47,23 @@ class _MembershipMenuScreenState extends State<MembershipMenuScreen> {
   bool _loading = true;
   String? _error;
   String _filter = 'Semua';
+  List<Map<String, dynamic>> _sarangPending = const [];
+
+  static String _employeeName(Map<String, dynamic> m) {
+    final e = m['employee_id'];
+    if (e is List && e.length > 1) return '${e[1]}';
+    if (e is Map) return '${e['display_name'] ?? e['name'] ?? e['id'] ?? ''}';
+    return '${e ?? ''}';
+  }
+  bool _loadingSarang = false;
 
   @override
   void initState() {
     super.initState();
     _search.addListener(_onSearchChanged);
     _load();
+    final role = AppScope.of(context).user?.role ?? '';
+    if (role == 'ratu' || role == 'admin') _loadSarang();
   }
 
   void _onSearchChanged() => setState(() {});
@@ -100,6 +111,68 @@ class _MembershipMenuScreenState extends State<MembershipMenuScreen> {
         _error = 'Gagal memuat membership: $error';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadSarang() async {
+    setState(() => _loadingSarang = true);
+    try {
+      final items = await AppScope.of(context).api.sarangMemberships(status: 'pending');
+      if (!mounted) return;
+      setState(() {
+        _sarangPending = items;
+        _loadingSarang = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadingSarang = false);
+    }
+  }
+
+  Future<String?> _chooseRole() async {
+    String selected = 'member';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pilih peran baru'),
+        content: StatefulBuilder(
+          builder: (ctx, setState) => DropdownButton<String>(
+            value: selected,
+            items: const [
+              DropdownMenuItem(value: 'member', child: Text('Semut (member)')),
+              DropdownMenuItem(value: 'kasir', child: Text('Kasir')),
+              DropdownMenuItem(value: 'surveyor', child: Text('Surveyor')),
+              DropdownMenuItem(value: 'kurir', child: Text('Kurir')),
+              DropdownMenuItem(value: 'steward', child: Text('Steward (Ratu)')),
+            ],
+            onChanged: (v) => setState(() => selected = v ?? selected),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, selected), child: const Text('Setujui')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _decideSarang(Map<String, dynamic> m, String action) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final id = '${m['id']}';
+    try {
+      if (action == 'approve') {
+        final role = await _chooseRole();
+        if (role == null) return;
+        await AppScope.of(context).api.approveSarangMembership(id, roleCode: role);
+      } else if (action == 'reject') {
+        await AppScope.of(context).api.rejectSarangMembership(id);
+      } else if (action == 'block') {
+        await AppScope.of(context).api.blockSarangMembership(id);
+      }
+      await _loadSarang();
+      messenger.showSnackBar(const SnackBar(content: Text('Permintaan diperbarui.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Gagal: $e')));
     }
   }
 
@@ -338,6 +411,33 @@ class _MembershipMenuScreenState extends State<MembershipMenuScreen> {
           ),
         ),
         const Divider(height: 1),
+        if (_loadingSarang || _sarangPending.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Permintaan akses (Odoo)', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 6),
+                if (_loadingSarang) const LinearProgressIndicator(),
+                for (final m in _sarangPending)
+                  Card(
+                    child: ListTile(
+                      title: Text(_employeeName(m)),
+                      subtitle: Text('Status: ${m['status']} · Peran: ${m['role_code']}'),
+                      trailing: Wrap(
+                        spacing: 4,
+                        children: [
+                          TextButton(onPressed: () => _decideSarang(m, 'approve'), child: const Text('Setujui')),
+                          TextButton(onPressed: () => _decideSarang(m, 'reject'), child: const Text('Tolak')),
+                          TextButton(onPressed: () => _decideSarang(m, 'block'), child: const Text('Blokir')),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         Expanded(child: _body(visible)),
       ],
     );

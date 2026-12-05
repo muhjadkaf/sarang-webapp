@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../api/local_api.dart';
@@ -14,7 +16,7 @@ class WebsiteScreen extends StatefulWidget {
 
 class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProviderStateMixin {
   final LocalApi _api = LocalApi();
-  late final TabController _tabs = TabController(length: 2, vsync: this);
+  late final TabController _tabs = TabController(length: 4, vsync: this);
 
   bool _loading = true;
   String? _error;
@@ -22,6 +24,8 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
   String? _selectedWebsiteId;
   List<LocalRecord> _pages = const [];
   List<LocalRecord> _posts = const [];
+  List<LocalRecord> _galleries = const [];
+  List<LocalRecord> _projects = const [];
 
   @override
   void initState() {
@@ -62,8 +66,10 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
     try {
       final pages = await _api.webPages(websiteId: id);
       final posts = await _api.blogPosts(websiteId: id);
+      final galleries = await _api.webGalleries(websiteId: id);
+      final projects = await _api.projectActivities(websiteId: id);
       if (!mounted) return;
-      setState(() { _pages = pages; _posts = posts; });
+      setState(() { _pages = pages; _posts = posts; _galleries = galleries; _projects = projects; });
     } catch (e) {
       if (!mounted) return;
       setState(() { _error = '$e'; });
@@ -273,6 +279,209 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
     }
   }
 
+  Future<void> _createGallery() async {
+    if (_selectedWebsiteId == null) { _snack('Pilih website dulu.'); return; }
+    final data = await _showGalleryForm(null);
+    if (data == null) return;
+    data['website_id'] = _selectedWebsiteId;
+    try {
+      await _api.saveWebGallery(data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal membuat galeri: $e');
+    }
+  }
+
+  Future<void> _editGallery(LocalRecord rec) async {
+    final data = await _showGalleryForm(rec.data);
+    if (data == null) return;
+    data['website_id'] = rec.data['website_id'] ?? _selectedWebsiteId;
+    try {
+      await _api.saveWebGallery(id: rec.id, data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah galeri: $e');
+    }
+  }
+
+  Future<void> _toggleGallery(LocalRecord rec) async {
+    final published = rec.data['is_published'] == true;
+    try {
+      await _api.setWebGalleryPublished(rec.id, !published);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah publikasi: $e');
+    }
+  }
+
+  Future<void> _deleteGallery(LocalRecord rec) async {
+    if (!await _confirm('Hapus galeri "${rec.data['title'] ?? ''}"?')) return;
+    try {
+      await _api.removeWebGallery(rec.id);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal menghapus galeri: $e');
+    }
+  }
+
+  Future<void> _createProject() async {
+    if (_selectedWebsiteId == null) { _snack('Pilih website dulu.'); return; }
+    final data = await _showProjectForm(null);
+    if (data == null) return;
+    data['website_id'] = _selectedWebsiteId;
+    try {
+      await _api.saveProjectActivity(data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal membuat proyek: $e');
+    }
+  }
+
+  Future<void> _editProject(LocalRecord rec) async {
+    final data = await _showProjectForm(rec.data);
+    if (data == null) return;
+    data['website_id'] = rec.data['website_id'] ?? _selectedWebsiteId;
+    try {
+      await _api.saveProjectActivity(id: rec.id, data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah proyek: $e');
+    }
+  }
+
+  Future<void> _toggleProject(LocalRecord rec) async {
+    final published = rec.data['is_published'] == true;
+    try {
+      await _api.setProjectActivityPublished(rec.id, !published);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah publikasi: $e');
+    }
+  }
+
+  Future<void> _deleteProject(LocalRecord rec) async {
+    if (!await _confirm('Hapus proyek "${rec.data['title'] ?? ''}"?')) return;
+    try {
+      await _api.removeProjectActivity(rec.id);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal menghapus proyek: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _showProjectForm(Map<String, dynamic>? initial) async {
+    final titleCtrl = TextEditingController(text: (initial?['title'] ?? '').toString());
+    final descCtrl = TextEditingController(text: (initial?['description'] ?? '').toString());
+    final typeCtrl = TextEditingController(text: (initial?['project_type'] ?? 'santunan').toString());
+    final colonyCtrl = TextEditingController(text: (initial?['colony_code'] ?? 'canapena').toString());
+    final targetCtrl = TextEditingController(text: (initial?['funding_target'] ?? '0').toString());
+    final raisedCtrl = TextEditingController(text: (initial?['funding_raised'] ?? '0').toString());
+    final analyticCtrl = TextEditingController(text: (initial?['analytic_account'] ?? '').toString());
+    final budgetRefCtrl = TextEditingController(text: (initial?['budget_reference'] ?? '').toString());
+    final rabCtrl = TextEditingController(text: (initial?['rab_json'] ?? '[]').toString());
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(initial == null ? 'Proyek baru' : 'Ubah proyek'),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Judul proyek')),
+                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Deskripsi'), maxLines: 3),
+                TextField(controller: typeCtrl, decoration: const InputDecoration(labelText: 'Jenis (santunan/tpq/lainnya)')),
+                TextField(controller: colonyCtrl, decoration: const InputDecoration(labelText: 'Kode koloni')),
+                TextField(controller: targetCtrl, decoration: const InputDecoration(labelText: 'Target dana (crowdfunding)')),
+                TextField(controller: raisedCtrl, decoration: const InputDecoration(labelText: 'Dana terkumpul')),
+                TextField(controller: analyticCtrl, decoration: const InputDecoration(labelText: 'Analytic account (Odoo)')),
+                TextField(controller: budgetRefCtrl, decoration: const InputDecoration(labelText: 'Referensi budget (account_budget)')),
+                TextField(controller: rabCtrl, decoration: const InputDecoration(labelText: 'RAB (JSON array: [{name,qty,unit_cost}]'), maxLines: 4),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () {
+              double parse(String s) => double.tryParse(s.trim()) ?? 0;
+              List<dynamic> rab = const [];
+              try { rab = jsonDecode(rabCtrl.text.trim().isEmpty ? '[]' : rabCtrl.text.trim()) as List<dynamic>; } catch (_) { rab = const []; }
+              // compute budget total
+              double total = 0;
+              for (final e in rab) {
+                  if (e is Map) {
+                    final q = (e['qty'] is num) ? (e['qty'] as num).toDouble() : double.tryParse('${e['qty']}') ?? 0;
+                    final u = (e['unit_cost'] is num) ? (e['unit_cost'] as num).toDouble() : double.tryParse('${e['unit_cost']}') ?? 0;
+                    total += q * u;
+                  }
+              }
+              Navigator.pop(ctx, {
+                'title': titleCtrl.text.trim(),
+                'description': descCtrl.text.trim(),
+                'project_type': typeCtrl.text.trim(),
+                'colony_code': colonyCtrl.text.trim(),
+                'funding_target': parse(targetCtrl.text),
+                'funding_raised': parse(raisedCtrl.text),
+                'analytic_account': analyticCtrl.text.trim(),
+                'budget_reference': budgetRefCtrl.text.trim(),
+                'rab_json': rabCtrl.text.trim(),
+                'budget_total': total,
+                'status': initial?['status'] ?? 'draft',
+                'is_published': initial?['is_published'] == true,
+              });
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose(); descCtrl.dispose(); typeCtrl.dispose(); colonyCtrl.dispose();
+    targetCtrl.dispose(); raisedCtrl.dispose(); analyticCtrl.dispose(); budgetRefCtrl.dispose(); rabCtrl.dispose();
+    return result;
+  }
+
+  Future<Map<String, dynamic>?> _showGalleryForm(Map<String, dynamic>? initial) async {
+    final titleCtrl = TextEditingController(text: (initial?['title'] ?? '').toString());
+    final imageCtrl = TextEditingController(text: (initial?['image_url'] ?? '').toString());
+    final captionCtrl = TextEditingController(text: (initial?['caption'] ?? '').toString());
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(initial == null ? 'Galeri baru' : 'Ubah galeri'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Judul')),
+                TextField(controller: imageCtrl, decoration: const InputDecoration(labelText: 'URL gambar')),
+                TextField(controller: captionCtrl, decoration: const InputDecoration(labelText: 'Keterangan'), maxLines: 3),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'title': titleCtrl.text.trim(),
+              'image_url': imageCtrl.text.trim(),
+              'caption': captionCtrl.text.trim(),
+              'is_published': initial?['is_published'] == true,
+            }),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose(); imageCtrl.dispose(); captionCtrl.dispose();
+    return result;
+  }
+
   Future<Map<String, dynamic>?> _showPostForm(Map<String, dynamic>? initial) async {
     final titleCtrl = TextEditingController(text: (initial?['title'] ?? '').toString());
     final subtitleCtrl = TextEditingController(text: (initial?['subtitle'] ?? '').toString());
@@ -394,13 +603,15 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
               ],
             ),
           ),
-        TabBar(controller: _tabs, tabs: const [Tab(text: 'Halaman'), Tab(text: 'Artikel')]),
+        TabBar(controller: _tabs, tabs: const [Tab(text: 'Halaman'), Tab(text: 'Artikel'), Tab(text: 'Galeri'), Tab(text: 'Proyek')]),
         Expanded(
           child: TabBarView(
             controller: _tabs,
             children: [
               _buildList(_pages, _createPage, _editPage, _togglePage, _deletePage, 'Halaman'),
               _buildList(_posts, _createPost, _editPost, _togglePost, _deletePost, 'Artikel'),
+              _buildList(_galleries, _createGallery, _editGallery, _toggleGallery, _deleteGallery, 'Galeri'),
+              _buildList(_projects, _createProject, _editProject, _toggleProject, _deleteProject, 'Proyek'),
             ],
           ),
         ),

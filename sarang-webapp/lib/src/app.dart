@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'screens/freebuff_register_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
@@ -41,7 +42,9 @@ class _SarangWebAppState extends State<SarangWebApp> {
             darkTheme: buildTheme(_state.theme, Brightness.dark),
             home: _state.restoring
                 ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-                : (_state.signedIn ? const HomeShell() : const LoginScreen()),
+                : (Uri.base.path.startsWith('/freebuff')
+                    ? const FreebuffRegisterScreen()
+                    : (_state.signedIn ? const HomeShell() : const LoginScreen())),
           ),
         );
       },
