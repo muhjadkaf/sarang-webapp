@@ -640,6 +640,26 @@ body.quote-page {
 #theater-editor-panel .te-tools[hidden],
 #theater-editor-panel.collapsed .te-tools { display: none; }
 
+#theater-editor-panel .te-timeline { display: grid; gap: 8px; }
+#theater-editor-panel .te-timeline input[type='range'] {
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  accent-color: var(--gold);
+}
+#theater-editor-panel .te-timeline-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 8px;
+  align-items: center;
+  font-size: 11px;
+}
+#theater-editor-panel .te-timeline-row label { display: flex; align-items: center; gap: 6px; }
+#theater-editor-panel .te-timeline-row input[type='number'],
+#theater-editor-panel .te-timeline-row select { min-height: 32px; padding: 2px 6px; }
+#theater-editor-panel .te-timeline-row input[type='number'] { width: 64px; }
+#theater-editor-panel [data-tl-time] { color: var(--gold); font-variant-numeric: tabular-nums; }
+
 body.theater-edit-mode #stage { touch-action: none; }
 
 body.theater-edit-mode::after {

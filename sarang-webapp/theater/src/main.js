@@ -113,7 +113,8 @@ const world = webglOk
     getStats() {
       const shape = shapeForNumber(this._shape ?? 1);
       return {
-        quality, webgl: false, fill: 0, shape: shape.number, shapeName: shape.name,
+        quality, webgl: false, fill: 0, drawCalls: 0, triangles: 0, timeline: null,
+        shape: shape.number, shapeName: shape.name,
         cap: shape.capType, capLabel: shape.capLabel, capFinish: shape.capFinish,
         finish: shape.finish, baseId: shape.baseId,
         dye: shape.dye, dyeName: shape.dyeName,
@@ -132,7 +133,10 @@ if (webglOk) {
   try {
     theaterEditor = createTheaterEditor({ world, canvas });
     // Hook baca-saja untuk memeriksa jangkauan editor dari konsol/dev.
-    if (params.get('debug') === '1') window.__theaterEditor = theaterEditor;
+    if (params.get('debug') === '1') {
+      window.__theaterEditor = theaterEditor;
+      window.__theaterWorld = world;
+    }
     // Mini-app: buka langsung mode edit bila diminta dari webapp Sarang.
     if (params.get('edit') === '1' && theaterEditor) theaterEditor.enterEdit();
   } catch (e) {

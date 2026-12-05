@@ -24,6 +24,8 @@ import {
 import {
   PROCESS_STAGES, PROCESS_TOTAL_MS, buildFormula, drawFormulaSheet, drawScaleReadout, stageAt,
 } from './perfume-process.js';
+import sceneDoc from '../scene.json';
+import { createTimelinePlayer, describeTimeline, normalizeTimeline } from './timeline.js';
 
 const ASSETS = '/theater/assets/polyhaven';
 const FONT = '"Plus Jakarta Sans", Arial, sans-serif';
@@ -48,34 +50,44 @@ function visualFromBrand(brand) {
   };
 }
 
-const CAMERA_WIDE = {
-  boot:    { position: [0, 2.5, 7.6], target: [0, 1.78, 0], fov: 38 },
-  scan:    { position: [0, 2.08, 6.1], target: [0, 1.7, 0], fov: 38 },
-  mix:     { position: [0.15, 2.3, 4.5], target: [0, 1.95, 0], fov: 36 },
-  inject:  { position: [0.35, 2.62, 3.5], target: [0, 2.05, 0], fov: 35 },
-  shake:   { position: [0, 2.2, 3.9], target: [0, 1.75, 0], fov: 37 },
-  process: { position: [0.16, 2.62, 4.9], target: [0, 2.06, 0], fov: 39 },
-  analyze: { position: [2.4, 2.18, 4.6], target: [0.3, 1.85, 0], fov: 37 },
-  result:  { position: [0.9, 2.13, 5.9], target: [0.5, 1.85, 0], fov: 38 },
-  premium: { position: [0.2, 2.08, 4.9], target: [0.2, 1.88, 0], fov: 36 },
-  bottle:  { position: [0, 1.98, 2.7], target: [0, 1.72, 0], fov: 33 },
-  racks:   { position: [0, 2.15, 8.6], target: [0, 2.05, -2.78], fov: 38 },
-};
+/**
+ * Adegan teater berasal dari `theater/scene.json` (satu sumber data, ikut
+ * dibundel Vite). `defaults` diwarisi tiap adegan; `camera.tall` opsional dan
+ * memakai `camera.wide` bila tidak diisi.
+ */
+const SCENE_DOC = sceneDoc ?? {};
+const SCENE_DEFAULTS = SCENE_DOC.defaults ?? {};
+const SCENES = Object.freeze(Object.fromEntries(
+  Object.entries(SCENE_DOC.scenes ?? {})
+    .map(([name, def]) => {
+      const wide = def?.camera?.wide ?? null;
+      if (!wide) return null;
+      return [name, Object.freeze({
+        ...SCENE_DEFAULTS,
+        ...def,
+        wide,
+        tall: def.camera.tall ?? wide,
+      })];
+    })
+    .filter(Boolean),
+));
+const DEFAULT_SCENE = SCENES[SCENE_DOC.defaultScene] ? SCENE_DOC.defaultScene : Object.keys(SCENES)[0];
+const ZOOM_BACK_SCENE = SCENES[SCENE_DOC.zoomBackScene] ? SCENE_DOC.zoomBackScene : DEFAULT_SCENE;
+// Klip animasi bersama: adegan mana pun bisa memakai ulang lewat `timeline.use`.
+const SCENE_CLIPS = SCENE_DOC.clips ?? {};
 
-/** TikTok LIVE di HP: frame sempit, rak ditumpuk, kamera lebih jauh & fov lebih lebar. */
-const CAMERA_TALL = {
-  boot:    { position: [0, 2.35, 9.2], target: [0, 1.8, 0], fov: 42 },
-  scan:    { position: [0, 2.2, 7.6], target: [0, 1.72, 0], fov: 42 },
-  mix:     { position: [0.08, 2.45, 5.6], target: [0, 1.98, 0], fov: 40 },
-  inject:  { position: [0.22, 2.78, 4.7], target: [0, 2.08, 0], fov: 41 },
-  shake:   { position: [0, 2.42, 5.3], target: [0, 1.78, 0], fov: 42 },
-  process: { position: [0.12, 2.82, 6.1], target: [0, 2.14, 0], fov: 43 },
-  analyze: { position: [1.1, 2.3, 5.8], target: [0, 1.86, 0], fov: 40 },
-  result:  { position: [0.45, 2.3, 7.2], target: [0.1, 1.86, 0], fov: 42 },
-  premium: { position: [0.15, 2.25, 6.2], target: [0, 1.9, 0], fov: 40 },
-  bottle:  { position: [0, 2.0, 2.55], target: [0, 1.74, 0], fov: 36 },
-  racks:   { position: [0, 2.25, 7.0], target: [0, 2.25, -2.78], fov: 42 },
-};
+function sceneDefinition(name) {
+  return SCENES[name] ?? SCENES[DEFAULT_SCENE];
+}
+
+/** Tabel kamera per orientasi, dipakai `goals[name]` seperti sebelumnya. */
+function cameraGoals(usePortrait) {
+  const table = {};
+  for (const [name, def] of Object.entries(SCENES)) {
+    table[name] = usePortrait ? def.tall : def.wide;
+  }
+  return table;
+}
 
 function makeTexture(width, height, draw) {
   const canvas = document.createElement('canvas');
@@ -837,14 +849,19 @@ export function createWorld(canvas, {
     return height > width;
   }
   portrait = detectOrientation();
-  let goals = portrait ? CAMERA_TALL : CAMERA_WIDE;
+  let goals = cameraGoals(portrait);
 
-  const camera = new THREE.PerspectiveCamera(goals.boot.fov, 1, 0.1, 80);
-  camera.position.set(...goals.boot.position);
+  // Adegan tak dikenal jatuh ke adegan default dari scene.json.
+  function goalFor(name) {
+    return goals[name] ?? goals[DEFAULT_SCENE];
+  }
+
+  const camera = new THREE.PerspectiveCamera(goalFor(DEFAULT_SCENE).fov, 1, 0.1, 80);
+  camera.position.set(...goalFor(DEFAULT_SCENE).position);
   const goal = {
-    position: new THREE.Vector3(...goals.boot.position),
-    target: new THREE.Vector3(...goals.boot.target),
-    fov: goals.boot.fov,
+    position: new THREE.Vector3(...goalFor(DEFAULT_SCENE).position),
+    target: new THREE.Vector3(...goalFor(DEFAULT_SCENE).target),
+    fov: goalFor(DEFAULT_SCENE).fov,
   };
   const lookAt = goal.target.clone();
 
@@ -1994,8 +2011,8 @@ export function createWorld(canvas, {
     const key = portrait ? 'tall' : 'wide';
     if (key === rackLayoutKey) return;
     rackLayoutKey = key;
-    goals = portrait ? CAMERA_TALL : CAMERA_WIDE;
-    const cameraGoal = goals[sceneName] ?? goals.boot;
+    goals = cameraGoals(portrait);
+    const cameraGoal = goalFor(sceneName);
     goal.position.set(...cameraGoal.position);
     goal.target.set(...cameraGoal.target);
     goal.fov = cameraGoal.fov;
@@ -2086,8 +2103,9 @@ export function createWorld(canvas, {
     });
   }
 
-  // State teater.
-  let sceneName = 'boot';
+  // State teater. Adegan awal dan perilakunya berasal dari scene.json.
+  let sceneName = DEFAULT_SCENE;
+  let currentDef = sceneDefinition(sceneName);
   let sceneTime = 0;
   let mixProgress = 0.35;
   let targetFill = 0.35;
@@ -2101,6 +2119,71 @@ export function createWorld(canvas, {
   let previousScene = null;
   let transferState = null;
   let lastFillKey = '';
+
+  // ---------- Timeline & identitas objek ----------
+  // Adegan baru boleh membawa `timeline`/`use` tanpa menyentuh renderer. Id
+  // objek dibuat semantik (userData.id, nama, lalu jalur pohon) supaya track
+  // tetap menempel walau urutan anak scene berubah.
+  let timelinePlayer = null;
+  let targetIndex = null;
+  const frameHooks = new Set();
+  const sceneListeners = new Set();
+
+  function pathIdOf(obj) {
+    const parts = [];
+    let cur = obj;
+    while (cur && cur !== scene && cur.parent) {
+      parts.unshift(cur.parent.children.indexOf(cur));
+      cur = cur.parent;
+    }
+    return `scene:${parts.join('.')}`;
+  }
+
+  function idFor(obj) {
+    if (!obj) return null;
+    if (obj.userData?.id) return String(obj.userData.id);
+    if (obj.name) return obj.name;
+    return pathIdOf(obj);
+  }
+
+  function invalidateTargets() {
+    targetIndex = null;
+  }
+
+  function resolveTarget(id) {
+    const key = String(id ?? '');
+    if (!key) return null;
+    if (!targetIndex) {
+      targetIndex = new Map();
+      scene.traverse((obj) => {
+        if (obj === scene) return;
+        for (const candidate of [idFor(obj), obj.name]) {
+          if (candidate && !targetIndex.has(candidate)) targetIndex.set(candidate, obj);
+        }
+      });
+    }
+    return targetIndex.get(key) ?? null;
+  }
+
+  function bindSceneTimeline(def) {
+    timelinePlayer?.pause?.();
+    timelinePlayer = null;
+    const timeline = normalizeTimeline(def?.timeline, SCENE_CLIPS);
+    if (!timeline) return;
+    timelinePlayer = createTimelinePlayer({ timeline, resolveTarget });
+  }
+
+  function onFrame(fn) {
+    if (typeof fn !== 'function') return () => {};
+    frameHooks.add(fn);
+    return () => frameHooks.delete(fn);
+  }
+
+  function onScene(fn) {
+    if (typeof fn !== 'function') return () => {};
+    sceneListeners.add(fn);
+    return () => sceneListeners.delete(fn);
+  }
   let lastFillAt = 0;
   const avatarCache = new Map();
 
@@ -3031,7 +3114,7 @@ export function createWorld(canvas, {
   function zoomCamera(factor = 1) {
     if (!Number.isFinite(factor)) return zoomFactor;
     zoomFactor = THREE.MathUtils.clamp(zoomFactor * factor, 0.55, 1.8);
-    const base = goals[sceneName] ?? goals.boot;
+    const base = goalFor(sceneName);
     const target = new THREE.Vector3(...base.target);
     const offset = new THREE.Vector3(...base.position).sub(target).multiplyScalar(zoomFactor);
     goal.target.copy(target);
@@ -3041,7 +3124,8 @@ export function createWorld(canvas, {
   }
 
   function setScene(name, payload = {}) {
-    const nextScene = goals[name] ? name : 'boot';
+    const nextScene = SCENES[name] ? name : DEFAULT_SCENE;
+    const def = sceneDefinition(nextScene);
     const leavingZoom = sceneName === 'bottle' && nextScene !== 'bottle';
     const leavingProcess = sceneName === 'process' && nextScene !== 'process';
     if (nextScene === 'bottle' && sceneName !== 'bottle') previousScene = sceneName;
@@ -3049,31 +3133,36 @@ export function createWorld(canvas, {
     sceneName = nextScene;
     sceneTime = 0;
     zoomFactor = 1;
-    const cameraGoal = goals[sceneName];
+    const cameraGoal = goalFor(sceneName);
     goal.position.set(...cameraGoal.position);
     goal.target.set(...cameraGoal.target);
     goal.fov = cameraGoal.fov;
+    // Visibilitas objek panggung berasal dari scene.json (`defaults` + override
+    // per adegan), jadi adegan baru tidak perlu menyentuh renderer.
+    currentDef = def;
+    invalidateTargets();
     // Stiker hanya terbaca kalau botol berhenti berputar dan menghadap kamera.
-    if (sceneName === 'bottle') hero.rotation.y = 0;
-    const overview = sceneName === 'racks';
-    hero.visible = !overview;
-    contactShadow.visible = !overview;
-    rackGroups.empty.visible = sceneName !== 'bottle';
-    rackGroups.filled.visible = sceneName !== 'bottle';
-    candidates.visible = sceneName === 'scan';
-    mixer.visible = sceneName === 'mix' || sceneName === 'premium';
-    injector.visible = injectState.active || sceneName === 'inject';
-    shaker.visible = shakeState.active || sceneName === 'shake';
+    if (def.freezeHero) hero.rotation.y = 0;
+    hero.visible = def.hero !== false;
+    contactShadow.visible = def.contactShadow !== false;
+    rackGroups.empty.visible = def.racks !== false;
+    rackGroups.filled.visible = def.racks !== false;
+    candidates.visible = Boolean(def.candidates);
+    mixer.visible = Boolean(def.mixer);
+    injector.visible = injectState.active || Boolean(def.injector);
+    shaker.visible = shakeState.active || Boolean(def.shaker);
     // SOP peracikan memakai rig khusus; rig lama disembunyikan supaya frame
     // vertikal tetap rapi dan tidak ada dua mesin yang saling menutupi.
-    lab.visible = sceneName === 'process';
+    lab.visible = Boolean(def.lab);
     if (lab.visible) applyLabLayout();
-    aromaBoard.visible = !overview;
-    quotePanel.visible = !overview && (sceneName === 'result' || sceneName === 'premium');
-    coinBoard.visible = !overview && (sceneName === 'boot' || sceneName === 'scan');
-    queueBoard.visible = !overview && !['result', 'premium', 'bottle', 'process'].includes(sceneName);
-    monitor.visible = !overview && ['scan', 'analyze', 'result', 'premium'].includes(sceneName);
-    if (sceneName === 'mix' || sceneName === 'premium') targetFill = 1;
+    aromaBoard.visible = def.aromaBoard !== false;
+    quotePanel.visible = Boolean(def.quotePanel);
+    coinBoard.visible = Boolean(def.coinBoard);
+    queueBoard.visible = Boolean(def.queueBoard);
+    monitor.visible = Boolean(def.monitor);
+    if (def.fill != null) targetFill = def.fill;
+    bindSceneTimeline(def);
+    for (const listener of sceneListeners) { try { listener(sceneName, def); } catch {} }
     if (leavingZoom) previousScene = null;
     if (payload.product && !currentProduct) setProduct(payload.product, payload.variant);
     if (payload.theme) {
@@ -3088,7 +3177,7 @@ export function createWorld(canvas, {
   /** Kembali dari zoom ke adegan sebelum botol diperbesar. */
   function exitBottleZoom() {
     if (sceneName !== 'bottle') return sceneName;
-    const back = previousScene && goals[previousScene] ? previousScene : 'result';
+    const back = previousScene && SCENES[previousScene] ? previousScene : ZOOM_BACK_SCENE;
     setScene(back);
     return back;
   }
@@ -3172,13 +3261,18 @@ export function createWorld(canvas, {
     camera.fov += (goal.fov - camera.fov) * ease;
     camera.updateProjectionMatrix();
 
-    const spin = sceneName === 'bottle' ? 0 : sceneName === 'mix' ? 0.55 : sceneName === 'premium' ? 0.4 : 0.2;
+    const spin = currentDef.spin ?? 0;
     if (spin) hero.rotation.y += dt * spin;
     // Botol "mengapung" 12 mm; kaki tetap menyentuh podium secara visual.
     hero.position.y = HERO_Y + Math.sin(sceneTime * 1.1) * 0.012 + heroAnimOffset.y;
     hero.position.x = heroAnimOffset.x;
     hero.position.z = heroAnimOffset.z;
     animateCap(dt);
+
+    // Animasi data (scene.json) berjalan setelah pose dasar supaya track
+    // yang menulis posisi/rotasi tidak langsung ditimpa animasi bawaan.
+    timelinePlayer?.update(dt);
+    for (const hook of frameHooks) { try { hook(dt, sceneTime); } catch {} }
 
     if (injectState.active) {
       injectState.t += dt;
@@ -3296,7 +3390,7 @@ export function createWorld(canvas, {
     liquidSurface.position.y = topLocal - 0.004;
     liquidSurface.visible = mixProgress > 0.02;
     const filling = targetFill > mixProgress + 0.02;
-    bubbles.visible = filling && (mixer.visible || sceneName === 'bottle') && mixProgress > 0.08;
+    bubbles.visible = filling && (mixer.visible || Boolean(currentDef.bubbles)) && mixProgress > 0.08;
     if (bubbles.visible) {
       bubbleState.forEach((bubble, index) => {
         const travel = (sceneTime * bubble.speed + bubble.phase) % 1;
@@ -3330,7 +3424,7 @@ export function createWorld(canvas, {
       serveFeedback = null;
       redrawGiftQueue();
     }
-    if (sceneName === 'premium' && sceneTime > 3.5) setScene('result');
+    if (currentDef.autoNext && sceneTime > (currentDef.autoNext.after ?? 0)) setScene(currentDef.autoNext.scene);
 
     renderer.render(scene, camera);
 
@@ -3367,7 +3461,7 @@ export function createWorld(canvas, {
       return;
     }
     // Klik botol di rak mana pun → pilih nomor desain; papan kosong juga bisa diklik.
-    if (typeof onShapeSelect === 'function' && !['result', 'premium', 'bottle'].includes(sceneName)) {
+    if (typeof onShapeSelect === 'function' && currentDef.allowRackClick !== false) {
       const bottleHit = raycaster.intersectObjects([...emptyRackMeshes, ...filledRackMeshes], false)[0];
       if (bottleHit?.object?.userData?.shapeNumber) {
         onShapeSelect(bottleHit.object.userData.shapeNumber);
@@ -3407,6 +3501,32 @@ export function createWorld(canvas, {
   const editorGroup = new THREE.Group();
   editorGroup.name = 'theater-editor-group';
   scene.add(editorGroup);
+
+  // Id semantik objek panggung: dipakai timeline scene.json dan override editor
+  // agar tetap sah walau urutan anak scene berubah antar versi.
+  [
+    [hero, 'hero'],
+    [rackGroups.empty, 'racks.empty'],
+    [rackGroups.filled, 'racks.filled'],
+    [transferGroup, 'racks.transfer'],
+    [candidates, 'candidates'],
+    [mixer, 'mixer'],
+    [injector, 'injector'],
+    [shaker, 'shaker'],
+    [lab, 'lab'],
+    [monitor, 'monitor'],
+    [aromaBoard, 'aromaBoard'],
+    [queueBoard, 'queueBoard'],
+    [coinBoard, 'coinBoard'],
+    [quotePanel, 'quotePanel'],
+    [particles, 'particles'],
+    [bubbles, 'bubbles'],
+    [contactShadow, 'contactShadow'],
+    [editorGroup, 'editor'],
+  ].forEach(([obj, id]) => {
+    if (obj?.userData) obj.userData.id = id;
+  });
+  invalidateTargets();
 
   // Gambar ulang label setelah font self-hosted tersedia.
   if (document.fonts?.ready) document.fonts.ready.then(redrawLabel);
@@ -3451,8 +3571,15 @@ export function createWorld(canvas, {
     zoomCamera,
     resize,
     getStats() {
+      const drawInfo = renderer.info?.render ?? {};
+      const memoryInfo = renderer.info?.memory ?? {};
       return {
         quality: qualityName,
+        drawCalls: drawInfo.calls ?? 0,
+        triangles: drawInfo.triangles ?? 0,
+        geometries: memoryInfo.geometries ?? 0,
+        textures: memoryInfo.textures ?? 0,
+        timeline: describeTimeline(timelinePlayer),
         pixelRatio: Number(pixelRatio.toFixed(2)),
         fps: Math.round(measuredFps),
         particles: particleCount,
@@ -3499,6 +3626,12 @@ export function createWorld(canvas, {
           : null,
       };
     },
+    idFor,
+    resolveTarget,
+    invalidateTargets,
+    onFrame,
+    onScene,
+    get timeline() { return timelinePlayer; },
     get scene() { return sceneName; },
     get threeScene() { return scene; },
     get camera3d() { return camera; },
