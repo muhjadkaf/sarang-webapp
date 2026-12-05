@@ -3,6 +3,7 @@
 Status: **Implemented** = tersedia di Worker/Flutter client. **N/A** = tidak
 berlaku/tdak diimplementasikan dengan alasan.
 
+Repository utama platform Sarang Semut: https://github.com/muhjadkaf/SARANG-SEMUT.
 Implementasi yang berjalan ada di app [`sarang-webapp/`](sarang-webapp/README.md):
 Flutter di `sarang-webapp/lib/`, Worker di `sarang-webapp/worker.js`, teater di
 `sarang-webapp/theater/` (aset same-origin di `sarang-webapp/build/web/theater/`),

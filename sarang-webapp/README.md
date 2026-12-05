@@ -1,5 +1,6 @@
 # Sarang Semut — Web App (Flutter + Freebuff Sites)
 
+Repository utama platform Sarang Semut: https://github.com/muhjadkaf/SARANG-SEMUT.
 Web app koloni **Sarang Semut** yang tetap hidup walau server Odoo (komputer
 pemilik) mati. Seluruh kode di repo ini baru dan ditulis khusus untuk web.
 

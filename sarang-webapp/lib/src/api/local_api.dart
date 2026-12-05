@@ -93,6 +93,76 @@ class LocalApi {
     }
   }
 
+  Future<List<LocalRecord>> websites() async {
+    final body = await _send('GET', '/api/website/websites');
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> saveWebsite({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/website/websites' : '/api/website/websites/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removeWebsite(String id) async {
+    await _send('DELETE', '/api/website/websites/${Uri.encodeComponent(id)}');
+  }
+
+  Future<List<LocalRecord>> webPages({String? websiteId}) async {
+    final path = websiteId == null || websiteId.isEmpty
+        ? '/api/website/pages'
+        : '/api/website/pages?website_id=${Uri.encodeQueryComponent(websiteId)}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> saveWebPage({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/website/pages' : '/api/website/pages/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<LocalRecord> setWebPagePublished(String id, bool published) async {
+    final body = await _send('POST', '/api/website/pages/${Uri.encodeComponent(id)}/${published ? 'publish' : 'unpublish'}');
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removeWebPage(String id) async {
+    await _send('DELETE', '/api/website/pages/${Uri.encodeComponent(id)}');
+  }
+
+  Future<List<LocalRecord>> blogPosts({String? websiteId}) async {
+    final path = websiteId == null || websiteId.isEmpty
+        ? '/api/website/posts'
+        : '/api/website/posts?website_id=${Uri.encodeQueryComponent(websiteId)}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => LocalRecord.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<LocalRecord> saveBlogPost({String? id, required Map<String, dynamic> data}) async {
+    final body = await _send(id == null || id.isEmpty ? 'POST' : 'PUT',
+        id == null || id.isEmpty ? '/api/website/posts' : '/api/website/posts/${Uri.encodeComponent(id)}',
+        payload: {'data': data});
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<LocalRecord> setBlogPostPublished(String id, bool published) async {
+    final body = await _send('POST', '/api/website/posts/${Uri.encodeComponent(id)}/${published ? 'publish' : 'unpublish'}');
+    return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
+  }
+
+  Future<void> removeBlogPost(String id) async {
+    await _send('DELETE', '/api/website/posts/${Uri.encodeComponent(id)}');
+  }
+
   void close() => _http.close();
 
   // --------------------------------------------------------------------- //

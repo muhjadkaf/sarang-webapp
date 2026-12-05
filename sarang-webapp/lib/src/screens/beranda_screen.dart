@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
+import 'website_screen.dart';
 import '../app.dart';
 import '../format.dart';
 import '../widgets/menu_icon.dart';
@@ -196,6 +197,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'koloni' => KoloniMenuScreen(menu: menu),
       'membership' => MembershipMenuScreen(menu: menu),
       'pustaka' => PustakaMenuScreen(menu: menu),
+      'website' => const WebsiteScreen(),
       'cctv' => CCTVMenuScreen(menu: menu),
       _ => CollectionScreen(menu: menu),
     };

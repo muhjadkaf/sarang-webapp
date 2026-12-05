@@ -1,0 +1,472 @@
+import 'package:flutter/material.dart';
+
+import '../api/local_api.dart';
+import '../api/models.dart';
+import '../app.dart';
+import '../format.dart';
+
+class WebsiteScreen extends StatefulWidget {
+  const WebsiteScreen({super.key});
+
+  @override
+  State<WebsiteScreen> createState() => _WebsiteScreenState();
+}
+
+class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProviderStateMixin {
+  final LocalApi _api = LocalApi();
+  late final TabController _tabs = TabController(length: 2, vsync: this);
+
+  bool _loading = true;
+  String? _error;
+  List<LocalRecord> _websites = const [];
+  String? _selectedWebsiteId;
+  List<LocalRecord> _pages = const [];
+  List<LocalRecord> _posts = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWebsites();
+    _tabs.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    _api.close();
+    super.dispose();
+  }
+
+  bool get _isAdmin => (AppScope.of(context).user?.role ?? '') == 'admin';
+  bool get _canWrite => const {'ratu', 'admin'}.contains(AppScope.of(context).user?.role ?? '');
+
+  Future<void> _loadWebsites() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      final list = await _api.websites();
+      if (!mounted) return;
+      setState(() {
+        _websites = list;
+        if (_selectedWebsiteId == null && list.isNotEmpty) _selectedWebsiteId = list.first.id;
+        _loading = false;
+      });
+      await _loadChildren();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _error = '$e'; _loading = false; });
+    }
+  }
+
+  Future<void> _loadChildren() async {
+    final id = _selectedWebsiteId;
+    try {
+      final pages = await _api.webPages(websiteId: id);
+      final posts = await _api.blogPosts(websiteId: id);
+      if (!mounted) return;
+      setState(() { _pages = pages; _posts = posts; });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _error = '$e'; });
+    }
+  }
+
+  Future<void> _createWebsite() async {
+    final data = await _showWebsiteForm(null);
+    if (data == null) return;
+    try {
+      final rec = await _api.saveWebsite(data: data);
+      await _loadWebsites();
+      setState(() { _selectedWebsiteId = rec.id; });
+    } catch (e) {
+      _snack('Gagal membuat website: $e');
+    }
+  }
+
+  Future<void> _editWebsite(LocalRecord rec) async {
+    final data = await _showWebsiteForm(rec.data);
+    if (data == null) return;
+    try {
+      await _api.saveWebsite(id: rec.id, data: data);
+      await _loadWebsites();
+    } catch (e) {
+      _snack('Gagal mengubah website: $e');
+    }
+  }
+
+  Future<void> _deleteWebsite(LocalRecord rec) async {
+    final ok = await _confirm('Hapus website "${rec.data['name'] ?? ''}"?');
+    if (!ok) return;
+    try {
+      await _api.removeWebsite(rec.id);
+      if (_selectedWebsiteId == rec.id) _selectedWebsiteId = null;
+      await _loadWebsites();
+    } catch (e) {
+      _snack('Gagal menghapus website: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _showWebsiteForm(Map<String, dynamic>? initial) async {
+    final nameCtrl = TextEditingController(text: (initial?['name'] ?? '').toString());
+    final domainCtrl = TextEditingController(text: (initial?['domain'] ?? '').toString());
+    final langCtrl = TextEditingController(text: (initial?['default_lang'] ?? 'id_ID').toString());
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(initial == null ? 'Website baru' : 'Ubah website'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama website')),
+              TextField(controller: domainCtrl, decoration: const InputDecoration(labelText: 'Domain (opsional)')),
+              TextField(controller: langCtrl, decoration: const InputDecoration(labelText: 'Bahasa default (mis. id_ID)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'name': nameCtrl.text.trim(),
+              'domain': domainCtrl.text.trim(),
+              'default_lang': langCtrl.text.trim().isEmpty ? 'id_ID' : langCtrl.text.trim(),
+            }),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose(); domainCtrl.dispose(); langCtrl.dispose();
+    return result;
+  }
+
+  Future<void> _createPage() async {
+    if (_selectedWebsiteId == null) { _snack('Pilih website dulu.'); return; }
+    final data = await _showPageForm(null);
+    if (data == null) return;
+    data['website_id'] = _selectedWebsiteId;
+    try {
+      await _api.saveWebPage(data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal membuat halaman: $e');
+    }
+  }
+
+  Future<void> _editPage(LocalRecord rec) async {
+    final data = await _showPageForm(rec.data);
+    if (data == null) return;
+    data['website_id'] = rec.data['website_id'] ?? _selectedWebsiteId;
+    try {
+      await _api.saveWebPage(id: rec.id, data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah halaman: $e');
+    }
+  }
+
+  Future<void> _togglePage(LocalRecord rec) async {
+    final published = rec.data['is_published'] == true;
+    try {
+      await _api.setWebPagePublished(rec.id, !published);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah publikasi: $e');
+    }
+  }
+
+  Future<void> _deletePage(LocalRecord rec) async {
+    if (!await _confirm('Hapus halaman "${rec.data['title'] ?? ''}"?')) return;
+    try {
+      await _api.removeWebPage(rec.id);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal menghapus halaman: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _showPageForm(Map<String, dynamic>? initial) async {
+    final titleCtrl = TextEditingController(text: (initial?['title'] ?? '').toString());
+    final slugCtrl = TextEditingController(text: (initial?['slug'] ?? '').toString());
+    final summaryCtrl = TextEditingController(text: (initial?['summary'] ?? '').toString());
+    final bodyCtrl = TextEditingController(text: (initial?['body_html'] ?? '').toString());
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(initial == null ? 'Halaman baru' : 'Ubah halaman'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Judul')),
+                TextField(controller: slugCtrl, decoration: const InputDecoration(labelText: 'Slug (opsional)')),
+                TextField(controller: summaryCtrl, decoration: const InputDecoration(labelText: 'Ringkasan')),
+                TextField(controller: bodyCtrl, decoration: const InputDecoration(labelText: 'Isi (HTML sederhana)'), maxLines: 6),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'title': titleCtrl.text.trim(),
+              'slug': slugCtrl.text.trim(),
+              'summary': summaryCtrl.text.trim(),
+              'body_html': bodyCtrl.text,
+              'is_published': initial?['is_published'] == true,
+            }),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose(); slugCtrl.dispose(); summaryCtrl.dispose(); bodyCtrl.dispose();
+    return result;
+  }
+
+  Future<void> _createPost() async {
+    if (_selectedWebsiteId == null) { _snack('Pilih website dulu.'); return; }
+    final data = await _showPostForm(null);
+    if (data == null) return;
+    data['website_id'] = _selectedWebsiteId;
+    try {
+      await _api.saveBlogPost(data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal membuat artikel: $e');
+    }
+  }
+
+  Future<void> _editPost(LocalRecord rec) async {
+    final data = await _showPostForm(rec.data);
+    if (data == null) return;
+    data['website_id'] = rec.data['website_id'] ?? _selectedWebsiteId;
+    try {
+      await _api.saveBlogPost(id: rec.id, data: data);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah artikel: $e');
+    }
+  }
+
+  Future<void> _togglePost(LocalRecord rec) async {
+    final published = rec.data['is_published'] == true;
+    try {
+      await _api.setBlogPostPublished(rec.id, !published);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal mengubah publikasi: $e');
+    }
+  }
+
+  Future<void> _deletePost(LocalRecord rec) async {
+    if (!await _confirm('Hapus artikel "${rec.data['title'] ?? ''}"?')) return;
+    try {
+      await _api.removeBlogPost(rec.id);
+      await _loadChildren();
+    } catch (e) {
+      _snack('Gagal menghapus artikel: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _showPostForm(Map<String, dynamic>? initial) async {
+    final titleCtrl = TextEditingController(text: (initial?['title'] ?? '').toString());
+    final subtitleCtrl = TextEditingController(text: (initial?['subtitle'] ?? '').toString());
+    final bodyCtrl = TextEditingController(text: (initial?['body_html'] ?? '').toString());
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(initial == null ? 'Artikel baru' : 'Ubah artikel'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Judul')),
+                TextField(controller: subtitleCtrl, decoration: const InputDecoration(labelText: 'Subtitle')),
+                TextField(controller: bodyCtrl, decoration: const InputDecoration(labelText: 'Isi (HTML sederhana)'), maxLines: 8),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'title': titleCtrl.text.trim(),
+              'subtitle': subtitleCtrl.text.trim(),
+              'body_html': bodyCtrl.text,
+              'is_published': initial?['is_published'] == true,
+            }),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose(); subtitleCtrl.dispose(); bodyCtrl.dispose();
+    return result;
+  }
+
+  Future<bool> _confirm(String msg) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Konfirmasi'),
+        content: Text(msg),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ya')),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final user = state.user;
+    if (_loading) return const Center(child: CircularProgressIndicator());
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _selectedWebsiteId,
+                  decoration: const InputDecoration(labelText: 'Website'),
+                  items: _websites
+                      .map((w) => DropdownMenuItem(value: w.id, child: Text('${w.data['name'] ?? w.id}')))
+                      .toList(),
+                  onChanged: (v) async {
+                    setState(() { _selectedWebsiteId = v; });
+                    await _loadChildren();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (_isAdmin)
+                IconButton(
+                  tooltip: 'Website baru',
+                  onPressed: _createWebsite,
+                  icon: const Icon(Icons.add),
+                ),
+              IconButton(
+                tooltip: 'Muat ulang',
+                onPressed: _loadWebsites,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+        ),
+        if (_selectedWebsiteId != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                if (_isAdmin && _websites.any((w) => w.id == _selectedWebsiteId))
+                  TextButton.icon(
+                    onPressed: () => _editWebsite(_websites.firstWhere((w) => w.id == _selectedWebsiteId)),
+                    icon: const Icon(Icons.edit, size: 16),
+                    label: const Text('Ubah'),
+                  ),
+                if (_isAdmin && _websites.any((w) => w.id == _selectedWebsiteId))
+                  TextButton.icon(
+                    onPressed: () => _deleteWebsite(_websites.firstWhere((w) => w.id == _selectedWebsiteId)),
+                    icon: const Icon(Icons.delete, size: 16),
+                    label: const Text('Hapus'),
+                  ),
+                const Spacer(),
+                Text(user == null ? '' : roleLabel(user.role), style: const TextStyle(fontSize: 11)),
+              ],
+            ),
+          ),
+        TabBar(controller: _tabs, tabs: const [Tab(text: 'Halaman'), Tab(text: 'Artikel')]),
+        Expanded(
+          child: TabBarView(
+            controller: _tabs,
+            children: [
+              _buildList(_pages, _createPage, _editPage, _togglePage, _deletePage, 'Halaman'),
+              _buildList(_posts, _createPost, _editPost, _togglePost, _deletePost, 'Artikel'),
+            ],
+          ),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildList(
+    List<LocalRecord> items,
+    Future<void> Function() onCreate,
+    Future<void> Function(LocalRecord) onEdit,
+    Future<void> Function(LocalRecord) onToggle,
+    Future<void> Function(LocalRecord) onDelete,
+    String label,
+  ) {
+    return Stack(
+      children: [
+        if (items.isEmpty)
+          Center(child: Text('Belum ada $label.'))
+        else
+          ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: items.length,
+            itemBuilder: (ctx, i) {
+              final rec = items[i];
+              final published = rec.data['is_published'] == true;
+              return Card(
+                child: ListTile(
+                  title: Text('${rec.data['title'] ?? '(tanpa judul)'}'),
+                  subtitle: Text(
+                    '${rec.data['summary'] ?? rec.data['subtitle'] ?? ''}\nStatus: ${published ? 'Terbit' : 'Draf'} · ${rec.dirty ? 'belum sinkron' : 'sinkron'}',
+                  ),
+                  isThreeLine: true,
+                  trailing: _canWrite
+                      ? PopupMenuButton<String>(
+                          onSelected: (v) {
+                            if (v == 'edit') onEdit(rec);
+                            if (v == 'toggle') onToggle(rec);
+                            if (v == 'delete') onDelete(rec);
+                          },
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(value: 'edit', child: Text('Ubah')),
+                            PopupMenuItem(value: 'toggle', child: Text(published ? 'Batalkan publikasi' : 'Terbitkan')),
+                            const PopupMenuItem(value: 'delete', child: Text('Hapus')),
+                          ],
+                        )
+                      : null,
+                ),
+              );
+            },
+          ),
+        if (_canWrite && _selectedWebsiteId != null)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: FloatingActionButton(
+              onPressed: onCreate,
+              child: const Icon(Icons.add),
+            ),
+          ),
+      ],
+    );
+  }
+}

@@ -52,6 +52,7 @@ const MENUS = [
   { key: 'tracing', label: 'Tracing Namlah', subtitle: 'Serial produk & kepemilikan', category: 'Koloni', icon: 'qr_code_scanner', roles: [], dedicated: '' },
   { key: 'membership', label: 'Membership', subtitle: 'Semut terdaftar', category: 'Koloni', icon: 'group_add', roles: [], dedicated: '' },
   { key: 'pustaka', label: 'Pustaka', subtitle: 'Katalog ebook & progres baca', category: 'Komunitas', icon: 'menu_book', roles: [], dedicated: '' },
+  { key: 'website', label: 'Website', subtitle: 'Halaman & artikel Odoo', category: 'Kurasi', icon: 'language', roles: ['ratu', 'admin'], dedicated: 'website' },
   { key: 'cctv', label: 'CCTV Kios', subtitle: 'Pantau kamera kios koloni', category: 'Koloni', icon: 'videocam', roles: ['ratu', 'admin'], dedicated: '' },
   { key: 'live_console', label: 'Live Console', subtitle: 'Kontrol theater LOKAL & ALKAFF', category: 'Kurasi', icon: 'movie_filter', roles: [], dedicated: '' },
   { key: 'theater_editor', label: 'Theater Editor', subtitle: 'Editor Scentmod / Theater (admin)', category: 'Kurasi', icon: 'view_in_ar', roles: ['admin'], dedicated: '' },
@@ -59,13 +60,16 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk']);
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post']);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
  * pencatat lapangan (surveyor). Admin selalu boleh.
  */
 const COLLECTION_ROLES = {
+  website: { read: null, write: ['admin'] },
+  web_page: { read: null, write: ['ratu', 'admin'] },
+  blog_post: { read: null, write: ['ratu', 'admin'] },
   survey: { read: ['surveyor', 'ratu'], write: ['surveyor'] },
   validasi: { read: ['ratu'], write: ['ratu'] },
   kurasi: { read: ['ratu'], write: ['ratu'] },
@@ -88,7 +92,11 @@ function canUseCollection(role, collection, mode = 'read') {
   if (role === 'admin') return true;
   if (!COLLECTIONS.has(collection)) return false;
   const rules = COLLECTION_ROLES[collection];
-  if (rules) return (rules[mode] || []).includes(role);
+  if (rules) {
+    const allowed = rules[mode];
+    if (allowed === null) return true;
+    return (allowed || []).includes(role);
+  }
   // Koleksi tanpa aturan eksplisit: ikuti peran menu (kosong = terbuka untuk semua).
   const menu = menuForCollection(collection);
   if (!menu || !Array.isArray(menu.roles) || !menu.roles.length) return true;
@@ -748,6 +756,12 @@ async function syncNow(env) {
     report.message = report.message || String(error);
   }
 
+  try {
+    await syncWebsiteDomain(env, settings, report);
+  } catch (error) {
+    report.message = report.message || String(error);
+  }
+
   const pendingAfter = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
   report.pending = Number(pendingAfter?.total || 0);
   report.ok = true;
@@ -758,6 +772,181 @@ async function syncNow(env) {
       (report.pending ? `, ${report.pending} menunggu.` : '.');
   await saveSyncState(env, report);
   return report;
+}
+
+async function syncWebsiteDomain(env, settings, report) {
+  const collections = new Set(['website', 'web_page', 'blog_post']);
+  const watermarkKey = 'sync.website_watermark';
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  // --- Push outbox for website collections ---
+  try {
+    const rows = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of rows.results || []) {
+      if (!collections.has(row.collection)) continue;
+      try {
+        if (row.op === 'delete') {
+          if (row.odoo_id) {
+            const model = row.collection === 'website' ? 'website' : row.collection === 'web_page' ? 'website.page' : 'blog.post';
+            await odooCall(env, settings, model, 'unlink', [[row.odoo_id]]);
+          }
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          await env.DB.prepare('DELETE FROM records WHERE id = ? AND deleted = 1').bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+        const record = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0').bind(row.record_id).first();
+        if (!record) { await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run(); continue; }
+        const data = recordData(record);
+        let odooId = row.odoo_id || record.odoo_id;
+
+        if (record.collection === 'website') {
+          const payload = { name: String(data.name || '').trim() || 'Website', domain: data.domain ? String(data.domain).trim() : false };
+          if (odooId) {
+            await odooCall(env, settings, 'website', 'write', [[odooId], payload]);
+          } else {
+            odooId = await odooCall(env, settings, 'website', 'create', [payload]);
+          }
+        } else if (record.collection === 'blog_post') {
+          // ensure a blog per website
+          let blogId = data.blog_odoo_id || null;
+          const websiteOdooId = await odooIdForCollection(env, 'website', data.website_id);
+          if (!blogId && websiteOdooId) {
+            const found = await odooCall(env, settings, 'blog.blog', 'search_read', [[['website_id', '=', websiteOdooId]]], { fields: ['id'], limit: 1 });
+            if (Array.isArray(found) && found.length) blogId = found[0].id;
+            else blogId = await odooCall(env, settings, 'blog.blog', 'create', [{ name: 'Artikel', website_id: websiteOdooId }]);
+            data.blog_odoo_id = blogId;
+          }
+          const payload = {
+            name: String(data.title || '').trim() || 'Tanpa judul',
+            subtitle: String(data.subtitle || '').trim(),
+            content: String(data.body_html || ''),
+            is_published: !!data.is_published,
+          };
+          if (blogId) payload.blog_id = blogId;
+          if (websiteOdooId) payload.website_id = websiteOdooId;
+          if (odooId) {
+            await odooCall(env, settings, 'blog.post', 'write', [[odooId], payload]);
+          } else {
+            odooId = await odooCall(env, settings, 'blog.post', 'create', [payload]);
+          }
+        } else if (record.collection === 'web_page') {
+          const websiteOdooId = await odooIdForCollection(env, 'website', data.website_id);
+          const arch = `<div class="container"><h1>${escapeHtml(String(data.title || ''))}</h1>${String(data.body_html || '')}</div>`;
+          let viewId = data.view_odoo_id || null;
+          if (!viewId) {
+            viewId = await odooCall(env, settings, 'ir.ui.view', 'create', [{ name: String(data.title || 'Halaman'), type: 'qweb', arch_db: arch, website_id: websiteOdooId || false }]);
+            data.view_odoo_id = viewId;
+          } else {
+            await odooCall(env, settings, 'ir.ui.view', 'write', [[viewId], { arch_db: arch }]);
+          }
+          const pagePayload = { name: String(data.title || '').trim() || 'Halaman', website_id: websiteOdooId || false, view_id: viewId, is_published: !!data.is_published };
+          if (odooId) {
+            await odooCall(env, settings, 'website.page', 'write', [[odooId], pagePayload]);
+          } else {
+            odooId = await odooCall(env, settings, 'website.page', 'create', [pagePayload]);
+          }
+        }
+
+        // persist odoo_id + any enriched data (view_odoo_id, blog_odoo_id)
+        const enriched = JSON.stringify(data);
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, dirty = 0 WHERE id = ?')
+          .bind(odooId, enriched, record.id)
+          .run();
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?")
+          .bind(record.id, row.id)
+          .run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message = String(error).split('\n')[0];
+        await env.DB.prepare(
+          "UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?",
+        )
+          .bind(attempts, message, attempts, row.id)
+          .run();
+        if (/session|access denied/i.test(message)) {
+          await setSetting(env, 'odoo.session', '');
+          settings['odoo.session'] = '';
+          throw error;
+        }
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    report.message = report.message || String(error);
+  }
+
+  // --- Pull ---
+  try {
+    // websites
+    const sites = await odooCall(env, settings, 'website', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'domain', 'write_date'], limit: 120, order: 'write_date asc' });
+    for (const r of sites || []) {
+      await upsertOdooRecord(env, 'website', r.id, { name: r.name, domain: r.domain || '', updated_at: r.write_date }, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    // blog posts
+    const posts = await odooCall(env, settings, 'blog.post', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'subtitle', 'content', 'is_published', 'website_id', 'write_date'], limit: 120, order: 'write_date asc' });
+    for (const r of posts || []) {
+      const websiteLocalId = await localIdForOdoo(env, 'website', Array.isArray(r.website_id) ? r.website_id[0] : r.website_id);
+      const data = { title: r.name, subtitle: r.subtitle || '', body_html: r.content || '', is_published: !!r.is_published, website_id: websiteLocalId || '', published_at: r.is_published ? (r.write_date || '') : '' };
+      await upsertOdooRecord(env, 'blog_post', r.id, data, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    // halaman statis
+    const pages = await odooCall(env, settings, 'website.page', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'website_id', 'view_id', 'is_published', 'write_date'], limit: 120, order: 'write_date asc' });
+    for (const r of pages || []) {
+      const websiteLocalId = await localIdForOdoo(env, 'website', Array.isArray(r.website_id) ? r.website_id[0] : r.website_id);
+      let bodyHtml = '';
+      const viewId = Array.isArray(r.view_id) ? r.view_id[0] : r.view_id;
+      if (viewId) {
+        try {
+          const views = await odooCall(env, settings, 'ir.ui.view', 'read', [[viewId], ['arch_db']]);
+          const arch = Array.isArray(views) && views.length ? views[0]?.arch_db : '';
+          bodyHtml = String(arch || '');
+        } catch {
+          bodyHtml = '';
+        }
+      }
+      const data = { title: r.name || '', slug: '', summary: '', body_html: bodyHtml, is_published: !!r.is_published, website_id: websiteLocalId || '', published_at: r.is_published ? (r.write_date || '') : '' };
+      await upsertOdooRecord(env, 'web_page', r.id, data, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    report.message = report.message || String(error);
+  }
+}
+
+async function odooIdForCollection(env, collection, localId) {
+  if (!localId) return null;
+  const row = await env.DB.prepare('SELECT odoo_id FROM records WHERE id = ? AND collection = ?').bind(localId, collection).first();
+  return row?.odoo_id || null;
+}
+
+async function localIdForOdoo(env, collection, odooId) {
+  if (!odooId) return null;
+  const row = await env.DB.prepare('SELECT id FROM records WHERE collection = ? AND odoo_id = ?').bind(collection, odooId).first();
+  return row?.id || null;
+}
+
+async function upsertOdooRecord(env, collection, odooId, data, writeDate, watermarkRef) {
+  const existing = await env.DB.prepare('SELECT * FROM records WHERE collection = ? AND odoo_id = ?').bind(collection, odooId).first();
+  const serialized = JSON.stringify(data);
+  const now = Date.now();
+  if (!existing) {
+    const id = crypto.randomUUID();
+    await env.DB.prepare('INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, ?, ?, ?, ?, 0, 0)')
+      .bind(id, collection, odooId, serialized, now, now).run();
+  } else if (!Number(existing.dirty) && !Number(existing.deleted) && existing.data !== serialized) {
+    await env.DB.prepare('UPDATE records SET data = ?, updated_at = ? WHERE id = ?').bind(serialized, now, existing.id).run();
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 async function saveSyncState(env, report) {
@@ -1094,6 +1283,209 @@ async function handleRecords(request, env, url) {
     if (collection === 'survey') await syncSurveyQueue(env, row);
     if (collection === 'validasi') await syncSurveyDecision(env, row);
     return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function readWebsiteRecord(env, id) {
+  return env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+}
+
+async function handleWebsites(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare(
+      "SELECT * FROM records WHERE deleted = 0 AND collection = 'website' ORDER BY updated_at DESC LIMIT 300",
+    ).all();
+    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+  }
+
+  if (request.method === 'POST') {
+    if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh membuat website.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const name = String(data.name || '').trim();
+    if (!name) return problem(400, 'missing_name', 'Nama website wajib diisi.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id: body?.id, collection: 'website', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleWebsiteItem(request, env, id) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await readWebsiteRecord(env, id);
+  if (!record || record.collection !== 'website') return problem(404, 'not_found', 'Website tidak ditemukan.');
+
+  if (request.method === 'GET') {
+    return jsonBody({ record: recordFromRow(record) });
+  }
+
+  if (request.method === 'PUT') {
+    if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh mengubah website.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id, collection: 'website', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'DELETE') {
+    if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh menghapus website.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleWebPages(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const websiteId = String(url.searchParams.get('website_id') || '').trim();
+    let sql = "SELECT * FROM records WHERE deleted = 0 AND collection = 'web_page'";
+    const binds = [];
+    if (websiteId) { sql += " AND json_extract(data, '$.website_id') = ?"; binds.push(websiteId); }
+    sql += ' ORDER BY updated_at DESC LIMIT 300';
+    const stmt = binds.length ? env.DB.prepare(sql).bind(...binds) : env.DB.prepare(sql);
+    const rows = await stmt.all();
+    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+  }
+
+  if (request.method === 'POST') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin yang boleh membuat halaman.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const title = String(data.title || '').trim();
+    if (!title) return problem(400, 'missing_title', 'Judul halaman wajib diisi.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id: body?.id, collection: 'web_page', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleWebPageItem(request, env, id, action) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record || record.collection !== 'web_page') return problem(404, 'not_found', 'Halaman tidak ditemukan.');
+
+  if (action === 'publish' || action === 'unpublish') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+    const data = recordData(record);
+    data.is_published = action === 'publish';
+    if (action === 'publish' && !data.published_at) data.published_at = new Date().toISOString();
+    const row = await writeRecord(env, { id, collection: 'web_page', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'GET') return jsonBody({ record: recordFromRow(record) });
+
+  if (request.method === 'PUT') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id, collection: 'web_page', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'DELETE') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleBlogPosts(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const websiteId = String(url.searchParams.get('website_id') || '').trim();
+    let sql = "SELECT * FROM records WHERE deleted = 0 AND collection = 'blog_post'";
+    const binds = [];
+    if (websiteId) { sql += " AND json_extract(data, '$.website_id') = ?"; binds.push(websiteId); }
+    sql += ' ORDER BY updated_at DESC LIMIT 300';
+    const stmt = binds.length ? env.DB.prepare(sql).bind(...binds) : env.DB.prepare(sql);
+    const rows = await stmt.all();
+    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+  }
+
+  if (request.method === 'POST') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin yang boleh membuat artikel.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const title = String(data.title || '').trim();
+    if (!title) return problem(400, 'missing_title', 'Judul artikel wajib diisi.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id: body?.id, collection: 'blog_post', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+}
+
+async function handleBlogPostItem(request, env, id, action) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
+  if (!record || record.collection !== 'blog_post') return problem(404, 'not_found', 'Artikel tidak ditemukan.');
+
+  if (action === 'publish' || action === 'unpublish') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+    const data = recordData(record);
+    data.is_published = action === 'publish';
+    if (action === 'publish' && !data.published_at) data.published_at = new Date().toISOString();
+    const row = await writeRecord(env, { id, collection: 'blog_post', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'GET') return jsonBody({ record: recordFromRow(record) });
+
+  if (request.method === 'PUT') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+    let body;
+    try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+    const data = body?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    const serialized = JSON.stringify(data);
+    if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+    const row = await writeRecord(env, { id, collection: 'blog_post', data });
+    return jsonBody({ record: recordFromRow(row) });
+  }
+
+  if (request.method === 'DELETE') {
+    if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+    await removeRecord(env, record);
+    return jsonBody({ ok: true });
   }
 
   return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
@@ -1700,6 +2092,38 @@ export default {
           return handleSync(request, env);
         }
         if (url.pathname === '/api/settings') return handleSettings(request, env);
+
+        // Website Odoo management (domain-specific)
+        if (url.pathname === '/api/website/websites') return handleWebsites(request, env, url);
+        if (url.pathname.startsWith('/api/website/websites/')) {
+          return handleWebsiteItem(request, env, decodeURIComponent(url.pathname.slice('/api/website/websites/'.length)));
+        }
+        if (url.pathname === '/api/website/pages') return handleWebPages(request, env, url);
+        if (url.pathname.startsWith('/api/website/pages/')) {
+          const rest = decodeURIComponent(url.pathname.slice('/api/website/pages/'.length));
+          const parts = rest.split('/');
+          const id = parts[0];
+          const action = parts[1] || '';
+          if (action === 'publish' || action === 'unpublish') {
+            return handleWebPageItem(request, env, id, action);
+          }
+          if (request.method === 'GET' || request.method === 'PUT' || request.method === 'DELETE') {
+            return handleWebPageItem(request, env, id, '');
+          }
+        }
+        if (url.pathname === '/api/website/posts') return handleBlogPosts(request, env, url);
+        if (url.pathname.startsWith('/api/website/posts/')) {
+          const rest = decodeURIComponent(url.pathname.slice('/api/website/posts/'.length));
+          const parts = rest.split('/');
+          const id = parts[0];
+          const action = parts[1] || '';
+          if (action === 'publish' || action === 'unpublish') {
+            return handleBlogPostItem(request, env, id, action);
+          }
+          if (request.method === 'GET' || request.method === 'PUT' || request.method === 'DELETE') {
+            return handleBlogPostItem(request, env, id, '');
+          }
+        }
         return problem(404, 'not_found', 'Rute API tidak dikenal.');
       } catch (error) {
         return problem(500, 'internal_error', String(error));

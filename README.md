@@ -1,6 +1,7 @@
 # Sarang Semut — Web App
 
-Repo ini berisi satu app: **[`sarang-webapp/`](sarang-webapp/README.md)**
+Repository utama platform Sarang Semut: https://github.com/muhjadkaf/SARANG-SEMUT.
+Repo ini berisi client web app: **[`sarang-webapp/`](sarang-webapp/README.md)**
 (Flutter web + Worker Freebuff Sites + D1). Semua kode, aset, teater, dan
 manifest deploy ada di dalam folder itu. Dokumen ini hanya penunjuk.
 
