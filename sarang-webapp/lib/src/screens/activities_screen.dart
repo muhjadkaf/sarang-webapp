@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
@@ -190,6 +192,30 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     if (name == null || name.isEmpty) return false;
     try {
       final project = await api.createProjectFromTemplate('${template['id']}', name: name);
+      // Daftarkan proyek ke website koloni agar bisa tampil sebagai crowdfunding.
+      try {
+        final websites = await api.websites();
+        if (websites.isNotEmpty) {
+          final website = websites.first;
+          await api.saveProjectActivity(data: {
+            'title': project['name'] ?? name,
+            'description': '${template['description'] ?? ''}',
+            'project_type': 'crowdfunding',
+            'colony_code': '${website.data['colony_code'] ?? ''}',
+            'website_id': website.id,
+            'template_id': '${template['id']}',
+            'odoo_project_id': '${project['id']}',
+            'budget_total': (template['rab_total'] as num?) ?? 0,
+            'funding_target': (template['rab_total'] as num?) ?? 0,
+            'funding_raised': 0,
+            'rab_json': jsonEncode(template['rab_lines'] ?? const []),
+            'status': 'draft',
+            'is_published': false,
+          });
+        }
+      } catch (_) {
+        // Project Odoo tetap dibuat walau pendaftaran website gagal.
+      }
       messenger.showSnackBar(SnackBar(content: Text('Project dibuat: ${project['name'] ?? name}')));
       return true;
     } catch (e) {

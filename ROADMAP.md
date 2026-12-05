@@ -406,3 +406,11 @@ Urutan eksekusi: Fase 0 fondasi → Fase 1 hardening → Fase 2 keuangan/crowdfu
 - `sarang.membership.role_code` Odoo hanya menerima `member/steward/admin`; opsi `kasir/surveyor/kurir` kini divalidasi dan dipetakan ke `member` untuk membership.
 - Peran aplikasi tetap diberikan lewat grup Odoo (`Sarang Semut: Kasir/Surveyor/Kurir/Ratu Koloni/Admin`) pada user terkait, bukan lewat `role_code`.
 - Uji: user uji dengan grup Member di-approve sebagai kasir → grup berubah ke `Sarang Semut: Kasir` (52), membership aktif `member`, employee `member`. Data uji dihapus.
+
+## 22. Website Canapena & Crowdfunding (2026-12-05)
+
+- Website D1 kini menyimpan `colony_code` dan `public_url`; sinkron Odoo melengkapi otomatis dari domain.
+- `GET /api/website/websites` melakukan sinkron ringan dari Odoo dan memfilter ratu hanya ke website koloninya.
+- Ratu pemilik koloni dapat mengubah website; admin tetap bisa semua.
+- Proyek dari template yang dibuat lewat Aktivitas otomatis didaftarkan sebagai `project_activity` website (template, odoo_project_id, RAB, target/raised, belum publish).
+- Endpoint publik: `GET /api/public/websites/:domain/projects` mengembalikan proyek published + RAB + progress crowdfunding untuk situs canapena.lokal.or.id.

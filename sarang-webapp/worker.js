@@ -986,7 +986,13 @@ async function syncWebsiteDomain(env, settings, report) {
   try {
     const sites = await odooCall(env, settings, 'website', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'domain', 'write_date'], limit: 120, order: 'write_date asc' });
     for (const r of sites || []) {
-      await upsertOdooRecord(env, 'website', r.id, { name: r.name, domain: r.domain || '', updated_at: r.write_date }, r.write_date, watermark);
+      await upsertOdooRecord(env, 'website', r.id, {
+        name: r.name,
+        domain: r.domain || '',
+        colony_code: colonyCodeFromDomain(r.domain || ''),
+        public_url: r.domain ? `https://${r.domain}` : '',
+        updated_at: r.write_date,
+      }, r.write_date, watermark);
       if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
     }
   } catch (error) {
@@ -1535,15 +1541,120 @@ async function readWebsiteRecord(env, id) {
   return env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
 }
 
+function colonyCodeFromDomain(domain) {
+  const host = String(domain || '')
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .split(':')[0]
+    .trim()
+    .toLowerCase();
+  const first = host.split('.')[0];
+  return first && first.length >= 3 ? first : '';
+}
+
+function websiteColonyCode(data) {
+  return String(data?.colony_code || colonyCodeFromDomain(data?.domain || data?.public_url) || '').toLowerCase();
+}
+
+async function sessionOwnsWebsite(env, settings, session, data) {
+  if (session.role === 'admin') return true;
+  if (session.role !== 'ratu') return false;
+  const myColony = await colonyCodeForSession(env, settings, session);
+  if (!myColony) return false;
+  const code = websiteColonyCode(data);
+  return !!code && code === myColony.toLowerCase();
+}
+
+async function handlePublicWebsiteProjects(request, env, domain) {
+  try { await ensureSchema(env); } catch { /* ignore */ }
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+  let website = null;
+  try {
+    website = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'website' AND deleted = 0 AND (lower(json_extract(data, '$.domain')) = ? OR lower(json_extract(data, '$.colony_code')) = ?) LIMIT 1",
+    ).bind(host, colony).first();
+  } catch { website = null; }
+
+  let sql = "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND json_extract(data, '$.is_published') = 1";
+  const binds = [];
+  if (website) {
+    sql += " AND json_extract(data, '$.website_id') = ?";
+    binds.push(website.id);
+  } else {
+    sql += " AND lower(json_extract(data, '$.colony_code')) = ?";
+    binds.push(colony);
+  }
+  sql += ' ORDER BY updated_at DESC LIMIT 100';
+  let rows = { results: [] };
+  try {
+    rows = binds.length ? await env.DB.prepare(sql).bind(...binds).all() : await env.DB.prepare(sql).all();
+  } catch { rows = { results: [] }; }
+
+  const items = (rows.results || []).map((row) => {
+    const data = recordData(row);
+    let rab = [];
+    try { rab = JSON.parse(data.rab_json || '[]'); } catch { rab = []; }
+    return {
+      id: row.id,
+      slug: data.slug || row.id,
+      title: data.title || '',
+      description: data.description || '',
+      project_type: data.project_type || '',
+      colony_code: data.colony_code || colony,
+      template_id: data.template_id || null,
+      odoo_project_id: data.odoo_project_id || null,
+      budget_total: Number(data.budget_total || 0),
+      funding_target: Number(data.funding_target || 0),
+      funding_raised: Number(data.funding_raised || 0),
+      rab,
+      cover_image_url: data.cover_image_url || '',
+      published_at: data.published_at || null,
+    };
+  });
+  return jsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+
 async function handleWebsites(request, env, url) {
   const session = await currentSession(request, env);
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const settings = await loadSettings(env);
 
   if (request.method === 'GET') {
+    // Sinkron ringan dari Odoo agar website seperti canapena.lokal.or.id muncul.
+    if (settings['odoo.url']) {
+      try {
+        const loginRes = await odooLogin(env, settings);
+        if (loginRes.ok) {
+          const sites = await odooCall(env, settings, 'website', 'search_read', [[[]], ['id', 'name', 'domain']], { limit: 20 });
+          for (const site of sites || []) {
+            if (!site.domain) continue;
+            const colony = colonyCodeFromDomain(site.domain);
+            await upsertOdooRecord(env, 'website', site.id, {
+              name: site.name,
+              domain: site.domain,
+              colony_code: colony,
+              public_url: `https://${site.domain}`,
+              updated_at: new Date().toISOString(),
+            }, new Date().toISOString(), 'website.lazy');
+          }
+        }
+      } catch { /* Odoo tidak tersedia: pakai cache D1 */ }
+    }
     const rows = await env.DB.prepare(
       "SELECT * FROM records WHERE deleted = 0 AND collection = 'website' ORDER BY updated_at DESC LIMIT 300",
     ).all();
-    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+    let items = (rows.results || []).map(recordFromRow);
+    if (session.role === 'ratu') {
+      let myColony = null;
+      try { myColony = await colonyCodeForSession(env, settings, session); } catch { myColony = null; }
+      items = myColony
+        ? items.filter((rec) => websiteColonyCode(rec.data) === myColony.toLowerCase())
+        : [];
+    } else if (session.role !== 'admin') {
+      items = [];
+    }
+    return jsonBody({ items });
   }
 
   if (request.method === 'POST') {
@@ -1574,7 +1685,11 @@ async function handleWebsiteItem(request, env, id) {
   }
 
   if (request.method === 'PUT') {
-    if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh mengubah website.');
+    const settings = await loadSettings(env);
+    const current = recordData(record);
+    if (!(await sessionOwnsWebsite(env, settings, session, current))) {
+      return problem(403, 'forbidden', 'Hanya ratu pemilik koloni atau admin yang boleh mengubah website.');
+    }
     let body;
     try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
     const data = body?.data;
@@ -1586,7 +1701,11 @@ async function handleWebsiteItem(request, env, id) {
   }
 
   if (request.method === 'DELETE') {
-    if (session.role !== 'admin') return problem(403, 'forbidden', 'Hanya admin yang boleh menghapus website.');
+    const settings = await loadSettings(env);
+    const current = recordData(record);
+    if (!(await sessionOwnsWebsite(env, settings, session, current))) {
+      return problem(403, 'forbidden', 'Hanya ratu pemilik koloni atau admin yang boleh menghapus website.');
+    }
     await removeRecord(env, record);
     return jsonBody({ ok: true });
   }
@@ -3060,6 +3179,11 @@ async function handleRequest(request, env, ctx) {
         default_odoo: DEFAULT_ODOO_URL,
         at: new Date().toISOString(),
       });
+    }
+
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/projects')) {
+      const rest = url.pathname.slice('/api/public/websites/'.length, -'/projects'.length);
+      return handlePublicWebsiteProjects(request, env, decodeURIComponent(rest));
     }
 
     if (url.pathname.startsWith('/api/')) {

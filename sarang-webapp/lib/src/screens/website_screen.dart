@@ -115,6 +115,7 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
     final nameCtrl = TextEditingController(text: (initial?['name'] ?? '').toString());
     final domainCtrl = TextEditingController(text: (initial?['domain'] ?? '').toString());
     final langCtrl = TextEditingController(text: (initial?['default_lang'] ?? 'id_ID').toString());
+    final colonyCtrl = TextEditingController(text: (initial?['colony_code'] ?? '').toString());
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -127,6 +128,7 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
               TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama website')),
               TextField(controller: domainCtrl, decoration: const InputDecoration(labelText: 'Domain (opsional)')),
               TextField(controller: langCtrl, decoration: const InputDecoration(labelText: 'Bahasa default (mis. id_ID)')),
+              TextField(controller: colonyCtrl, decoration: const InputDecoration(labelText: 'Kode koloni pemilik (mis. canapena)')),
             ],
           ),
         ),
@@ -137,13 +139,15 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
               'name': nameCtrl.text.trim(),
               'domain': domainCtrl.text.trim(),
               'default_lang': langCtrl.text.trim().isEmpty ? 'id_ID' : langCtrl.text.trim(),
+              'colony_code': colonyCtrl.text.trim().toLowerCase(),
+              'public_url': domainCtrl.text.trim().isEmpty ? '' : 'https://${domainCtrl.text.trim()}',
             }),
             child: const Text('Simpan'),
           ),
         ],
       ),
     );
-    nameCtrl.dispose(); domainCtrl.dispose(); langCtrl.dispose();
+    nameCtrl.dispose(); domainCtrl.dispose(); langCtrl.dispose(); colonyCtrl.dispose();
     return result;
   }
 
@@ -586,7 +590,7 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
-                if (_isAdmin && _websites.any((w) => w.id == _selectedWebsiteId))
+                if (_canWrite && _websites.any((w) => w.id == _selectedWebsiteId))
                   TextButton.icon(
                     onPressed: () => _editWebsite(_websites.firstWhere((w) => w.id == _selectedWebsiteId)),
                     icon: const Icon(Icons.edit, size: 16),
