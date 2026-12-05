@@ -270,43 +270,57 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
   }
 
   // ---------- UI panel ----------
+  // Panel dibuat ramah ponsel: ringkas, bisa dilipat, tombol besar, dan
+  // menempel di bawah layar agar panggung tetap terlihat saat mengedit.
+  const compactScreen = () => window.matchMedia('(max-width: 719px)').matches;
   const panel = document.createElement('div');
   panel.id = 'theater-editor-panel';
-  panel.style.cssText = 'position:fixed;right:12px;top:12px;z-index:40;background:rgba(8,17,20,.9);color:#e6f4f1;padding:12px;border-radius:10px;font:12px/1.4 system-ui,sans-serif;min-width:260px;max-height:90vh;overflow:auto;backdrop-filter:blur(6px);';
   panel.innerHTML = `
-    <div style="font-weight:700;margin-bottom:8px;">Editor Teater</div>
-    <button data-act="toggle" style="width:100%;margin-bottom:6px;">Masuk Mode Edit</button>
-    <div data-section="tools" style="display:none;">
-      <div style="margin:6px 0 4px;opacity:.7;">Mode transform</div>
-      <div style="display:flex;gap:4px;margin-bottom:6px;">
-        <button data-mode="move">Pindah</button>
-        <button data-mode="rotate">Putar</button>
-        <button data-mode="scale">Skala</button>
+    <div class="te-head">
+      <strong>Editor Teater</strong>
+      <button type="button" data-act="panel" aria-expanded="false" aria-controls="theater-editor-tools">Buka panel</button>
+    </div>
+    <button type="button" data-act="toggle" class="primary te-edit-toggle">Masuk Mode Edit</button>
+    <div data-section="tools" id="theater-editor-tools" class="te-tools" hidden>
+      <div class="te-label">Mode transform</div>
+      <div class="te-modes">
+        <button type="button" data-mode="move" class="active">Pindah</button>
+        <button type="button" data-mode="rotate">Putar</button>
+        <button type="button" data-mode="scale">Skala</button>
       </div>
-      <div style="margin:6px 0 4px;opacity:.7;">Tambah objek</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
-        ${Object.keys(OBJECT_TYPES).map((k) => `<button data-add="${k}">${OBJECT_TYPES[k].label}</button>`).join('')}
+      <div class="te-label">Tambah objek</div>
+      <div class="te-add">
+        ${Object.keys(OBJECT_TYPES).map((k) => `<button type="button" data-add="${k}">${OBJECT_TYPES[k].label}</button>`).join('')}
       </div>
-      <div style="margin:6px 0 4px;opacity:.7;">Objek terpilih</div>
-      <div data-props style="margin-bottom:6px;"></div>
-      <div style="margin:6px 0 4px;opacity:.7;">Aksi</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
-        <button data-act="delete">Hapus/Sembunyikan</button>
-        <button data-act="save">Simpan</button>
-        <button data-act="load">Muat</button>
-        <button data-act="reset">Reset</button>
-        <button data-act="exit">Keluar Edit</button>
+      <div class="te-label">Objek terpilih</div>
+      <div data-props class="te-props"></div>
+      <div class="te-label">Aksi</div>
+      <div class="te-actions">
+        <button type="button" data-act="delete">Hapus/Sembunyikan</button>
+        <button type="button" data-act="save" class="primary">Simpan</button>
+        <button type="button" data-act="load">Muat</button>
+        <button type="button" data-act="reset">Reset</button>
+        <button type="button" data-act="exit">Keluar Edit</button>
       </div>
-      <div data-info style="opacity:.7;font-size:11px;">Tidak ada yang dipilih</div>
+      <div data-info class="te-info">Tidak ada yang dipilih</div>
     </div>
   `;
   document.body.appendChild(panel);
+
+  function setPanelCollapsed(collapsed) {
+    panel.classList.toggle('collapsed', collapsed);
+    const toggle = panel.querySelector('[data-act="panel"]');
+    toggle.textContent = collapsed ? 'Buka panel' : 'Tutup panel';
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+  }
+
+  setPanelCollapsed(compactScreen());
 
   const propsHost = panel.querySelector('[data-props]');
   function refreshProps() {
     propsHost.replaceChildren();
     if (!selected) {
-      panel.querySelector('[data-info]').textContent = 'Tidak ada yang dipilih';
+      panel.querySelector('[data-info]').textContent = 'Tidak ada yang dipilih — ketuk objek di panggung';
       return;
     }
     panel.querySelector('[data-info]').textContent = `Dipilih: ${idOf(selected)} (${selected.userData?.type ?? selected.type ?? 'object'})`;
@@ -323,15 +337,14 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
     ];
     fields.forEach((f) => {
       const row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;gap:4px;margin:2px 0;';
+      row.className = 'te-prop';
       const lbl = document.createElement('label');
       lbl.textContent = f.label;
-      lbl.style.cssText = 'width:52px;font-size:11px;opacity:.8;';
       const inp = document.createElement('input');
       inp.type = 'number';
       inp.step = '0.01';
+      inp.inputMode = 'decimal';
       inp.value = Number(f.get()).toFixed(3);
-      inp.style.cssText = 'flex:1;padding:2px 4px;border-radius:4px;border:1px solid #2a3a3f;background:#0b1418;color:#e6f4f1;';
       inp.addEventListener('change', () => {
         const v = Number(inp.value);
         if (Number.isFinite(v)) { f.set(v); if (selected.userData.outline) selected.userData.outline.update(); save(); }
@@ -342,10 +355,9 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
     // color
     if (selected.material && selected.material.color) {
       const row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;gap:4px;margin:2px 0;';
+      row.className = 'te-prop';
       const lbl = document.createElement('label');
       lbl.textContent = 'Warna';
-      lbl.style.cssText = 'width:52px;font-size:11px;opacity:.8;';
       const inp = document.createElement('input');
       inp.type = 'color';
       inp.value = '#' + selected.material.color.getHexString();
@@ -355,10 +367,9 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
     }
     // visibility
     const visRow = document.createElement('div');
-    visRow.style.cssText = 'display:flex;align-items:center;gap:4px;margin:2px 0;';
+    visRow.className = 'te-prop te-check';
     const visLbl = document.createElement('label');
     visLbl.textContent = 'Terlihat';
-    visLbl.style.cssText = 'width:52px;font-size:11px;opacity:.8;';
     const visCb = document.createElement('input');
     visCb.type = 'checkbox';
     visCb.checked = selected.visible;
@@ -370,20 +381,29 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
   function updatePanel() {
     const tools = panel.querySelector('[data-section="tools"]');
     const toggle = panel.querySelector('[data-act="toggle"]');
-    tools.style.display = editMode ? 'block' : 'none';
-    toggle.textContent = editMode ? 'Mode Edit Aktif' : 'Masuk Mode Edit';
+    tools.hidden = !editMode;
+    toggle.textContent = editMode ? 'Mode Edit Aktif · ketuk untuk selesai' : 'Masuk Mode Edit';
+    toggle.classList.toggle('primary', !editMode);
+    document.body.classList.toggle('theater-edit-mode', editMode);
+    canvas.style.touchAction = editMode ? 'none' : '';
     refreshProps();
   }
 
   panel.addEventListener('click', (e) => {
     const t = e.target;
     if (!(t instanceof HTMLElement)) return;
-    const act = t.getAttribute('data-act');
-    const add = t.getAttribute('data-add');
-    const mode = t.getAttribute('data-mode');
-    if (act === 'toggle' || act === 'exit') {
+    const btn = t.closest('button');
+    if (!btn) return;
+    const act = btn.getAttribute('data-act');
+    const add = btn.getAttribute('data-add');
+    const mode = btn.getAttribute('data-mode');
+    if (act === 'panel') {
+      setPanelCollapsed(!panel.classList.contains('collapsed'));
+      audio.playClick();
+    } else if (act === 'toggle' || act === 'exit') {
       editMode = !editMode;
       if (!editMode) deselect();
+      if (editMode) setPanelCollapsed(false);
       canvas.style.cursor = editMode ? 'crosshair' : '';
       updatePanel();
       audio.playClick();
@@ -402,6 +422,7 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
       save();
     } else if (mode) {
       transformMode = mode;
+      panel.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b === btn));
       audio.playClick();
     }
   });
@@ -416,7 +437,7 @@ export function createTheaterEditor({ world, canvas, apiBase, channel }) {
   syncToServer();
 
   return {
-    enterEdit() { editMode = true; updatePanel(); },
+    enterEdit() { editMode = true; setPanelCollapsed(false); updatePanel(); },
     exitEdit() { editMode = false; deselect(); updatePanel(); },
     isEdit() { return editMode; },
     getLayout: serializePrimitives,
