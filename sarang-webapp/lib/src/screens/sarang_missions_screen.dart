@@ -95,6 +95,66 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
     }
   }
 
+  Future<void> _confirm(Map<String, dynamic> item) async {
+    final id = item['id'];
+    if (id == null) return;
+    final evidenceCtrl = TextEditingController();
+    String result = 'confirmed';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) => AlertDialog(
+        title: const Text('Konfirmasi misi'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              value: result,
+              items: const [
+                DropdownMenuItem(value: 'confirmed', child: Text('Disetujui')),
+                DropdownMenuItem(value: 'disputed', child: Text('Disengketakan')),
+              ],
+              onChanged: (v) => setSt(() => result = v ?? 'confirmed'),
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: evidenceCtrl, decoration: const InputDecoration(labelText: 'Bukti (opsional)'), maxLines: 3),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kirim')),
+        ],
+      )),
+    );
+    if (ok != true || !mounted) return;
+    setState(() { _busy = true; });
+    try {
+      final ev = evidenceCtrl.text.trim();
+      if (ev.isNotEmpty) {
+        final r1 = await http.post(
+          Uri.parse('${_api.baseUrl}/api/sarang/missions/$id/confirmations/evidence'),
+          headers: {'content-type': 'application/json', 'Idempotency-Key': 'sarang-${DateTime.now().microsecondsSinceEpoch}'},
+          body: jsonEncode({'evidence': ev}),
+        );
+        if (r1.statusCode >= 400) {
+          final b = jsonDecode(r1.body);
+          throw Exception(b is Map ? (b['detail'] ?? b['title'] ?? r1.body) : r1.body);
+        }
+      }
+      final r2 = await http.post(
+        Uri.parse('${_api.baseUrl}/api/sarang/missions/$id/confirmations'),
+        headers: {'content-type': 'application/json', 'Idempotency-Key': 'sarang-${DateTime.now().microsecondsSinceEpoch}'},
+        body: jsonEncode({'result': result, 'evidence': ev}),
+      );
+      final b2 = jsonDecode(r2.body);
+      if (r2.statusCode >= 400) throw Exception(b2 is Map ? (b2['detail'] ?? b2['title'] ?? r2.body) : r2.body);
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal konfirmasi: $e')));
+    } finally {
+      if (mounted) setState(() { _busy = false; });
+    }
+  }
+
   Future<void> _transition(Map<String, dynamic> item, String action) async {
     final id = item['id'];
     if (id == null) return;
@@ -156,11 +216,18 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
                                   title: Text('${item['title'] ?? item['id'] ?? '-'}'),
                                   subtitle: Text('${item['template'] ?? ''} · ${item['state'] ?? ''}'),
                                   trailing: PopupMenuButton<String>(
-                                    onSelected: (v) => _transition(item, v),
+                                    onSelected: (v) {
+                                      if (v == 'confirm') {
+                                        _confirm(item);
+                                      } else {
+                                        _transition(item, v);
+                                      }
+                                    },
                                     itemBuilder: (_) => const [
                                       PopupMenuItem(value: 'accept', child: Text('Terima')),
                                       PopupMenuItem(value: 'start', child: Text('Mulai')),
                                       PopupMenuItem(value: 'report_done', child: Text('Lapor selesai')),
+                                      PopupMenuItem(value: 'confirm', child: Text('Konfirmasi (bukti)')),
                                       PopupMenuItem(value: 'reopen', child: Text('Buka ulang')),
                                       PopupMenuItem(value: 'cancel', child: Text('Batalkan')),
                                     ],
