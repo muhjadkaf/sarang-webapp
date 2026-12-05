@@ -25,7 +25,7 @@ class LiveTheaterMenuScreen extends StatefulWidget {
 class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
   static const _viewType = 'sarang-live-theater-iframe';
 
-  final TextEditingController _serverUrl = TextEditingController(text: 'http://127.0.0.1:8089');
+  final TextEditingController _serverUrl = TextEditingController();
   final TextEditingController _username = TextEditingController();
   final TextEditingController _channel = TextEditingController(text: 'live');
   final TextEditingController _signApiKey = TextEditingController();
@@ -38,13 +38,16 @@ class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
   String _statusText = 'Belum dicek.';
   Map<String, dynamic>? _health;
   Map<String, dynamic>? _liveStatus;
-  String _iframeUrl = 'http://127.0.0.1:8089/';
+  String _iframeUrl = '';
 
   bool _registered = false;
 
   @override
   void initState() {
     super.initState();
+    final origin = html.window.location.origin;
+    _serverUrl.text = origin;
+    _iframeUrl = '$origin/';
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (int viewId) {
       final iframe = html.IFrameElement()
         ..src = _iframeUrl
@@ -67,7 +70,11 @@ class _LiveTheaterMenuScreenState extends State<LiveTheaterMenuScreen> {
     super.dispose();
   }
 
-  String _normalizeServer() => _serverUrl.text.trim().replaceAll(RegExp(r'/+$'), '');
+  String _normalizeServer() {
+    final text = _serverUrl.text.trim();
+    if (text.isEmpty) return html.window.location.origin;
+    return text.replaceAll(RegExp(r'/+$'), '');
+  }
 
   Uri _uri(String path) => Uri.parse('${_normalizeServer()}$path');
 

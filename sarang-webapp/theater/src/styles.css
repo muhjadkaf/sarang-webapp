@@ -625,6 +625,7 @@ body.quote-page {
 #theater-editor-panel .te-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #theater-editor-panel .te-add { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #theater-editor-panel .te-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#theater-editor-panel .te-actions [data-act='deselect'] { grid-column: 1 / -1; }
 
 #theater-editor-panel .te-props { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
 #theater-editor-panel .te-prop { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -642,7 +643,7 @@ body.quote-page {
 body.theater-edit-mode #stage { touch-action: none; }
 
 body.theater-edit-mode::after {
-  content: 'Mode edit · geser objek untuk memindah';
+  content: 'Mode edit · geser · putar · skala';
   position: fixed;
   left: 50%;
   top: 10px;
@@ -664,7 +665,7 @@ body.theater-edit-mode::after {
     right: 8px;
     bottom: calc(8px + env(safe-area-inset-bottom));
     width: auto;
-    max-height: min(62dvh, 520px);
+    max-height: min(58dvh, 500px);
     border-radius: 16px;
     padding: 10px 12px;
     gap: 7px;

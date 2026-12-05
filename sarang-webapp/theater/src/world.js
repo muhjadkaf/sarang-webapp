@@ -883,6 +883,7 @@ export function createWorld(canvas, {
   );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
+  floor.name = 'stage-floor';
   scene.add(floor);
 
   // Dinding gelap dengan rel kuningan.
@@ -892,12 +893,14 @@ export function createWorld(canvas, {
   );
   wall.position.set(0, 3, -4.2);
   wall.receiveShadow = true;
+  wall.name = 'stage-wall';
   scene.add(wall);
   const brass = new THREE.MeshStandardMaterial({ color: 0x7c6035, metalness: 0.92, roughness: 0.28 });
   const slatGeometry = new THREE.BoxGeometry(0.028, 6.8, 0.045);
   for (let index = 0; index < 26; index += 1) {
     const slat = new THREE.Mesh(slatGeometry, brass);
     slat.position.set(-4.8 + index * 0.385, 3, -4.14);
+    slat.name = 'stage-slat';
     scene.add(slat);
   }
 
@@ -1021,6 +1024,7 @@ export function createWorld(canvas, {
   );
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 1.067;
+  contactShadow.name = 'stage-shadow';
   scene.add(contactShadow);
 
   const liquidClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);

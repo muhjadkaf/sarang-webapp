@@ -130,7 +130,11 @@ const world = webglOk
 let theaterEditor = null;
 if (webglOk) {
   try {
-    theaterEditor = createTheaterEditor({ world, canvas, apiBase, channel });
+    theaterEditor = createTheaterEditor({ world, canvas });
+    // Hook baca-saja untuk memeriksa jangkauan editor dari konsol/dev.
+    if (params.get('debug') === '1') window.__theaterEditor = theaterEditor;
+    // Mini-app: buka langsung mode edit bila diminta dari webapp Sarang.
+    if (params.get('edit') === '1' && theaterEditor) theaterEditor.enterEdit();
   } catch (e) {
     console.warn('theater editor init failed', e);
   }

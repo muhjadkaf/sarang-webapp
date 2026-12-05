@@ -152,6 +152,18 @@ Aset teater di `web/theater` dan `build/web/theater` dipulihkan dari build
 terakhir (tidak dibangun ulang); `theater/node_modules` tidak ikut repo —
 jalankan `npm install` di `theater/` hanya bila mau build lokal.
 
+### Editor teater
+
+- Panel editor ada di kanan atas (desktop) atau lembar bawah (ponsel) dan
+  bisa dilipat; tombolnya minimal 40px agar nyaman disentuh.
+- Yang bisa dipilih: objek panggung (botol, rak, meja, papan, monitor) dan
+  primitif tambahan. Lantai, dinding, garis dinding, bayangan kontak,
+  partikel, lampu, dan kamera bukan target edit.
+- Objek yang tampil sebagai satu grup (mis. isi rak) bergerak bersama; ubah
+  posisi/rotasi/skala grupnya, bukan botol satuan di dalamnya.
+- Pindah/putar/skala memakai seret di panggung; perubahan tersimpan
+  otomatis di browser ini (tidak membawa data ke perangkat lain).
+
 ## Jalankan
 
 ```bash

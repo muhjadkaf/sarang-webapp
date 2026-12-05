@@ -1,3 +1,5 @@
+import 'dart:html' as html;
+
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
@@ -175,24 +177,46 @@ class _TheaterEditorMenuScreenState extends State<TheaterEditorMenuScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(widget.menu.label, style: Theme.of(context).textTheme.titleMedium),
-                    Text(
-                      '${_loading ? 'memuat…' : '${_items.length} rancangan'} · panggung & adegan',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(widget.menu.label, style: Theme.of(context).textTheme.titleMedium),
+                        Text(
+                          '${_loading ? 'memuat…' : '${_items.length} rancangan'} · panggung & adegan',
+                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _loading ? null : _create,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Teater'),
+                  ),
+                ],
               ),
-              FilledButton.icon(
-                onPressed: _loading ? null : _create,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Teater'),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => html.window.open('${html.window.location.origin}/theater/?edit=1', '_blank'),
+                    icon: const Icon(Icons.edit, size: 18),
+                    label: const Text('Buka Editor Panggung'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => html.window.open('${html.window.location.origin}/theater/', '_blank'),
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: const Text('Buka Theater Live'),
+                  ),
+                ],
               ),
             ],
           ),
