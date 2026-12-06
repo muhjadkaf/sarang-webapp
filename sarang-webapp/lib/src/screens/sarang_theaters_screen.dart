@@ -251,6 +251,28 @@ class _SarangTheatersScreenState extends State<SarangTheatersScreen> {
     }
   }
 
+  Future<void> _continueSession(Map<String, dynamic> theater) async {
+    final slug = theater['slug']?.toString();
+    if (slug == null || slug.isEmpty) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final response = await http.post(
+        Uri.parse('${_api.baseUrl}/api/sarang/theaters/$slug/session/continue'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({}),
+      );
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -291,6 +313,7 @@ class _SarangTheatersScreenState extends State<SarangTheatersScreen> {
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
+                                          IconButton(onPressed: _busy ? null : () => _continueSession(t), icon: const Icon(Icons.play_arrow_outlined), tooltip: 'Lanjutkan sesi'),
                                           IconButton(onPressed: _busy ? null : () => _editTheater(t), icon: const Icon(Icons.edit_outlined), tooltip: 'Ubah'),
                                           IconButton(onPressed: _busy ? null : () => _archiveTheater(t), icon: const Icon(Icons.archive_outlined), tooltip: 'Arsipkan'),
                                           const Icon(Icons.chevron_right),
