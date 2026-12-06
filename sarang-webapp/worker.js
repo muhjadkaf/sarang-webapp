@@ -864,6 +864,13 @@ async function syncNow(env) {
   }
 
   try {
+    await syncMissionDomain(env, settings, report);
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  try {
     await syncResourceDomain(env, settings, report);
   } catch (error) {
     if (!/session|access denied/i.test(String(error || ''))) {
@@ -3903,3 +3910,86 @@ export {
   syncPustakaDomain,
   syncResourceDomain,
 };
+
+async function syncMissionDomain(env, settings, report) {
+  const watermarkKey = 'sync.mission_watermark';
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  // --- Push outbox for misi ---
+  try {
+    const pending = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of pending.results || []) {
+      if (row.collection !== 'misi') continue;
+      try {
+        if (row.op === 'delete') {
+          if (row.odoo_id) await odooCall(env, settings, 'sarang.mission', 'unlink', [[row.odoo_id]]);
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          await env.DB.prepare('DELETE FROM records WHERE id = ? AND deleted = 1').bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+        const record = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0').bind(row.record_id).first();
+        if (!record) { await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run(); continue; }
+        const data = recordData(record);
+        const payload = {
+          title: String(data.title || 'Misi').trim(),
+          description: data.description ? String(data.description).trim() : false,
+        };
+        if (data.department_id) payload.department_id = Number(data.department_id);
+        if (data.template_id) payload.template_id = Number(data.template_id);
+        if (data.due) payload.due = String(data.due);
+        let odooId = row.odoo_id || record.odoo_id;
+        if (odooId) {
+          await odooCall(env, settings, 'sarang.mission', 'write', [[odooId], payload]);
+        } else {
+          odooId = await odooCall(env, settings, 'sarang.mission', 'create', [payload]);
+        }
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?").bind(record.id, row.id).run();
+        const newer = await env.DB.prepare('SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?').bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, dirty = ? WHERE id = ?').bind(odooId, remaining > 0 ? 1 : 0, record.id).run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message = String(error).split('\n')[0];
+        await env.DB.prepare("UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?").bind(attempts, message, attempts, row.id).run();
+        if (/session|access denied/i.test(message)) throw error;
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  // --- Pull ---
+  try {
+    const rows = await odooCall(env, settings, 'sarang.mission', 'search_read', [[['write_date', '>', watermark]]], {
+      fields: ['id', 'title', 'description', 'department_id', 'template_id', 'state', 'due', 'version', 'protocol_id', 'write_date'],
+      limit: 200,
+      order: 'write_date asc',
+    });
+    for (const r of rows || []) {
+      const dept = Array.isArray(r.department_id) ? r.department_id : [r.department_id, ''];
+      const tpl = Array.isArray(r.template_id) ? r.template_id : [r.template_id, ''];
+      await upsertOdooRecord(env, 'misi', r.id, {
+        title: r.title,
+        description: r.description || '',
+        department_id: dept[0] || null,
+        department_name: dept[1] || '',
+        template_id: tpl[0] || null,
+        template_name: tpl[1] || '',
+        state: r.state || 'proposed',
+        due: r.due || '',
+        version: r.version || 1,
+        protocol_id: r.protocol_id || '',
+        updated_at: r.write_date,
+      }, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+}
