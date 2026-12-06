@@ -29,12 +29,33 @@ class _SarangColonyScreenState extends State<SarangColonyScreen> {
   Future<void> _load() async {
     setState(() { _busy = true; _error = null; _data = null; });
     try {
-      final response = await http.get(Uri.parse('${_api.baseUrl}/api/sarang/colony'));
+      await _api.sync();
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/koloni'));
       final body = jsonDecode(response.body);
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
-      setState(() { _data = body is Map ? Map<String, dynamic>.from(body) : null; });
+      final list = body is Map ? (body['items'] ?? []) : (body is List ? body : []);
+      Map<String, dynamic>? data;
+      if ((list as List).isNotEmpty) {
+        final rec = (list).firstWhere((e) => e is Map, orElse: () => null);
+        if (rec is Map) {
+          final m = Map<String, dynamic>.from(rec);
+          final d = m['data'];
+          if (d is Map) {
+            final merged = Map<String, dynamic>.from(d);
+            merged['id'] = merged['id'] ?? m['id'] ?? m['odoo_id'];
+            merged['odoo_id'] = merged['odoo_id'] ?? m['odoo_id'];
+            merged['code'] = merged['code'] ?? merged['sarang_code'] ?? '';
+            merged['status'] = merged['status'] ?? merged['sarang_status'] ?? 'draft';
+            merged['host'] = merged['host'] ?? merged['sarang_host'];
+            data = merged;
+          } else {
+            data = m;
+          }
+        }
+      }
+      setState(() { _data = data; });
     } catch (e) {
       setState(() { _error = '$e'; });
     } finally {

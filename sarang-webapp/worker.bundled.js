@@ -1961,6 +1961,12 @@ async function syncNow(env) {
     if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
   }
   try {
+    await syncColonyDomain(env, settings, report);
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+  try {
     await syncTheaterDomain(env, settings, report);
   } catch (error) {
     if (/session|access denied/i.test(String(error))) throw error;
@@ -4967,6 +4973,71 @@ async function syncTheaterDomain(env, settings, report) {
         state: r.state,
         channel: r.channel || "",
         tiktok_username: r.tiktok_username || "",
+        updated_at: r.write_date
+      }, r.write_date, watermark);
+      if (String(r.write_date || "") > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+}
+async function syncColonyDomain(env, settings, report) {
+  const watermarkKey = "sync.colony_watermark";
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+  try {
+    const pending = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of pending.results || []) {
+      if (row.collection !== "koloni") continue;
+      try {
+        const record = await env.DB.prepare("SELECT * FROM records WHERE id = ? AND deleted = 0").bind(row.record_id).first();
+        if (!record) {
+          await env.DB.prepare("DELETE FROM outbox WHERE id = ?").bind(row.id).run();
+          continue;
+        }
+        const data = recordData(record);
+        const odooId = row.odoo_id || record.odoo_id;
+        if (!odooId) {
+          await env.DB.prepare("DELETE FROM outbox WHERE id = ?").bind(row.id).run();
+          continue;
+        }
+        const payload = {};
+        if (data.name !== void 0) payload.name = String(data.name || "").trim();
+        if (data.code !== void 0) payload.sarang_code = String(data.code || "").trim() || false;
+        if (data.status !== void 0) payload.sarang_status = String(data.status || "").trim();
+        if (data.host !== void 0) payload.sarang_host = String(data.host || "").trim() || false;
+        await odooCall(env, settings, "hr.department", "write", [[odooId], payload]);
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?").bind(record.id, row.id).run();
+        const newer = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?").bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare("UPDATE records SET dirty = ? WHERE id = ?").bind(remaining > 0 ? 1 : 0, record.id).run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message2 = String(error).split("\n")[0];
+        await env.DB.prepare("UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?").bind(attempts, message2, attempts, row.id).run();
+        if (/session|access denied/i.test(message2)) throw error;
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+  try {
+    const rows = await odooCall(env, settings, "hr.department", "search_read", [[["sarang_code", "!=", false]]], {
+      fields: ["id", "name", "sarang_code", "sarang_status", "sarang_host", "sarang_protocol_id", "write_date"],
+      limit: 200,
+      order: "write_date asc"
+    });
+    for (const r of rows || []) {
+      await upsertOdooRecord(env, "koloni", r.id, {
+        name: r.name,
+        code: r.sarang_code || "",
+        status: r.sarang_status || "draft",
+        host: r.sarang_host || "",
+        protocol_id: r.sarang_protocol_id || "",
         updated_at: r.write_date
       }, r.write_date, watermark);
       if (String(r.write_date || "") > watermark) watermark = String(r.write_date);
