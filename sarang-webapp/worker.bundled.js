@@ -2576,12 +2576,7 @@ async function handlePublicWebsiteProjects(request, env, domain) {
   }
   const items = (rows.results || []).map((row) => {
     const data = recordData(row);
-    let rab = [];
-    try {
-      rab = Array.isArray(data.rab_json) ? data.rab_json : JSON.parse(data.rab_json || "[]");
-    } catch {
-      rab = [];
-    }
+    const rab = Array.isArray(data.rab_json) ? data.rab_json : [];
     return {
       id: row.id,
       slug: data.slug || row.id,
