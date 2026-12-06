@@ -3235,6 +3235,20 @@ async function handleSarangDonations(request, env, url) {
   if (!loginRes.ok) return problem2(503, "odoo_unavailable", loginRes.message);
   const myColony = await colonyCodeForSession(env, settings, session);
   if (session.role === "ratu" && !myColony) return problem2(403, "forbidden", "Koloni ratu tidak ditemukan.");
+  if (request.method === "POST") {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    try {
+      const result2 = await sarangApiCall(env, settings, "/v1/donations", "POST", body);
+      return jsonBody(result2);
+    } catch (error) {
+      return problem2(error.status || 502, "sarang_api_error", String(error.message || error));
+    }
+  }
   const stateParam = String(url.searchParams.get("state") || "").trim();
   const projectParam = String(url.searchParams.get("project_id") || "").trim();
   const query = [];

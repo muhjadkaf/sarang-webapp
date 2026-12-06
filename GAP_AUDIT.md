@@ -20,7 +20,7 @@ Tanggal audit: 2026-12-06.
 | `sarang_project` / templates | GET + create | Belum ada update template, RAB, task, milestone via API. |
 | `sarang_events` | GET audit event | Tidak ada create manual; event hanya emit dari model lain. |
 | `sarang_theater` | GET/POST/PUT/DELETE/live/session/ack/scenes | Selesai: metadata teater dapat diubah dan teater dapat diarsipkan. Sesi lanjut tetap gap. |
-| `sarang_donation` | GET + verify/reject/post/reverse + public form | Donasi manual dari client belum ada; saat ini create publik + manajemen. |
+| `sarang_donation` | GET + POST (manual) + verify/reject/post/reverse + public form | Selesai: donasi manual dapat dibuat dari client via gateway (draft, submit opsional), dengan alokasi proyek dan gate ratu/admin. |
 | `sarang_products` | GET list/detail | Belum ada create/update produk dari client. |
 | `sarang_pustaka` | Worker `/api/pustaka/*` + Flutter ada | Modul Odoo `sarang_pustaka` tidak terpasang di DB ini; endpoint model akan error. |
 | `sarang_semut_*` legacy | Tidak dipetakan ke `sarang_api` | Modul lama (aktivitas, koleksi, presensi, mega catalog, product submission, setting) belum diintegrasikan; kemungkinan superseded oleh `sarang.*`. |
