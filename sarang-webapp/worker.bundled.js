@@ -3215,6 +3215,64 @@ async function handleSarangProjectTemplateUpdate(request, env, templateId) {
       return problem2(500, "update_failed", String(e));
     }
   }
+  if (Array.isArray(body?.tasks)) {
+    for (const t of body.tasks) {
+      const taskVals = {};
+      if (t?.name) taskVals.name = String(t.name).trim();
+      if (t?.allocated_hours !== void 0) taskVals.allocated_hours = Number(t.allocated_hours || 0);
+      if (t?.date_deadline) taskVals.date_deadline = String(t.date_deadline);
+      if (t?.id) {
+        try {
+          await odooCall(env, settings, "project.task", "write", [[Number(t.id)], taskVals]);
+        } catch (e) {
+          return problem2(500, "task_update_failed", String(e));
+        }
+      } else if (taskVals.name) {
+        taskVals.project_id = Number(templateId);
+        try {
+          await odooCall(env, settings, "project.task", "create", [taskVals]);
+        } catch (e) {
+          return problem2(500, "task_create_failed", String(e));
+        }
+      }
+    }
+  }
+  if (Array.isArray(body?.milestones)) {
+    for (const m of body.milestones) {
+      const msVals = {};
+      if (m?.name) msVals.name = String(m.name).trim();
+      if (m?.deadline) msVals.deadline = String(m.deadline);
+      if (m?.sequence !== void 0) msVals.sequence = Number(m.sequence || 0);
+      if (m?.id) {
+        try {
+          await odooCall(env, settings, "project.milestone", "write", [[Number(m.id)], msVals]);
+        } catch (e) {
+          return problem2(500, "milestone_update_failed", String(e));
+        }
+      } else if (msVals.name) {
+        msVals.project_id = Number(templateId);
+        try {
+          await odooCall(env, settings, "project.milestone", "create", [msVals]);
+        } catch (e) {
+          return problem2(500, "milestone_create_failed", String(e));
+        }
+      }
+    }
+  }
+  if (Array.isArray(body?.rab)) {
+    for (const r of body.rab) {
+      if (!r?.id) continue;
+      const rabVals = {};
+      if (r?.planned_amount !== void 0) rabVals.planned_amount = Number(r.planned_amount || 0);
+      if (Object.keys(rabVals).length) {
+        try {
+          await odooCall(env, settings, "budget.lines", "write", [[Number(r.id)], rabVals]);
+        } catch (e) {
+          return problem2(500, "rab_update_failed", String(e));
+        }
+      }
+    }
+  }
   return jsonBody({ ok: true, id: Number(templateId) });
 }
 async function handleSarangMemberships(request, env, url) {
