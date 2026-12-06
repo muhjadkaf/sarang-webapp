@@ -24,7 +24,7 @@ Tanggal audit: 2026-12-06.
 | `sarang_products` | GET list/detail + POST/PUT | Selesai: produk dapat dibuat dan diubah dari client via gateway dengan gate steward/admin. |
 | `sarang_pustaka` | Worker `/api/pustaka/*` + Flutter ada | Modul Odoo `sarang_pustaka` tidak terpasang di DB ini; endpoint model akan error. |
 | `sarang_semut_*` legacy | Audit selesai | Diputuskan superseded oleh `sarang.*`; tidak diintegrasikan ke sarang_api; modul legacy tetap read-only/retired. |
-| D1 mirror | Website, project_activity, pustaka collection keys | Domain Sarang (resource, mission, event, theater, donation, membership) belum punya mirror/outbox. |
+| D1 mirror | Website, project_activity, pustaka, sarang_resource (pilot pull) | Pilot: resource pull mirror selesai; outbox push dan domain lain menyusul. |
 | Offline | Read cache untuk sebagian fitur | Write offline belum didukung untuk domain Sarang. |
 
 ## Prioritas
@@ -35,7 +35,7 @@ Tanggal audit: 2026-12-06.
 4. Theater management update/delete â€” selesai pada fase ini.
 5. Pustaka module installation/verification.
 6. Legacy `sarang_semut_*` audit/retirement decision — selesai: superseded by `sarang.*`, tidak diintegrasikan.
-7. D1 mirror + outbox untuk domain Sarang.
+7. D1 mirror + outbox untuk domain Sarang — pilot resource pull selesai; push/outbox dan domain lain menyusul.
 
 ## Fase ini
 

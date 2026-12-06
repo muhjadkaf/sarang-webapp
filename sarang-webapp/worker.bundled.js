@@ -1267,7 +1267,7 @@ var MENUS = [
   { key: "teater", label: "Teater", subtitle: "Console, editor & live theater", category: "Kurasi", icon: "live_tv", roles: [], dedicated: "teater" },
   { key: "akun", label: "Akun Saya", subtitle: "Profil & pengaturan", category: "Akun", icon: "person", roles: [], dedicated: "akun" }
 ];
-var COLLECTIONS = /* @__PURE__ */ new Set([...MENUS.map((menu) => menu.key), "produk", "web_page", "blog_post", "web_gallery", "project_activity", "pustaka_library", "pustaka_author", "pustaka_publisher", "pustaka_category", "pustaka_book", "pustaka_copy", "pustaka_ebook", "pustaka_member", "pustaka_loan", "pustaka_reservation", "pustaka_fine", "theater_quote"]);
+var COLLECTIONS = /* @__PURE__ */ new Set([...MENUS.map((menu) => menu.key), "produk", "web_page", "blog_post", "web_gallery", "project_activity", "pustaka_library", "pustaka_author", "pustaka_publisher", "pustaka_category", "pustaka_book", "pustaka_copy", "pustaka_ebook", "pustaka_member", "pustaka_loan", "pustaka_reservation", "pustaka_fine", "theater_quote", "sarang_resource"]);
 var COLLECTION_ROLES = {
   website: { read: null, write: ["admin"] },
   web_page: { read: null, write: ["ratu", "admin"] },
@@ -1960,6 +1960,15 @@ async function syncNow(env) {
   } catch (error) {
     if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
   }
+  try {
+    await syncResourceDomain(env, settings, report);
+  } catch (error) {
+    if (!/session|access denied/i.test(String(error || ""))) {
+      if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+    } else {
+      throw error;
+    }
+  }
   const pendingAfter = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
   report.pending = Number(pendingAfter?.total || 0);
   report.ok = true;
@@ -2219,6 +2228,37 @@ async function syncPustakaDomain(env, settings, report) {
     await setSetting(env, watermarkKey, newest);
     settings[watermarkKey] = newest;
   } catch (error) {
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+}
+async function syncResourceDomain(env, settings, report) {
+  const watermarkKey = "sync.resource_watermark";
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+  try {
+    const rows = await odooCall(env, settings, "sarang.resource", "search_read", [[["write_date", ">", watermark]]], {
+      fields: ["id", "name", "kind", "unit", "department_id", "active", "version", "sarang_protocol_id", "write_date"],
+      limit: 200,
+      order: "write_date asc"
+    });
+    for (const r of rows || []) {
+      const dept = Array.isArray(r.department_id) ? r.department_id : [r.department_id, ""];
+      await upsertOdooRecord(env, "sarang_resource", r.id, {
+        name: r.name,
+        kind: r.kind,
+        unit: r.unit || "",
+        department_id: dept[0] || null,
+        department_name: dept[1] || "",
+        active: !!r.active,
+        version: r.version || 1,
+        sarang_protocol_id: r.sarang_protocol_id || "",
+        updated_at: r.write_date
+      }, r.write_date, watermark);
+      if (String(r.write_date || "") > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
     if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
   }
 }
@@ -4486,5 +4526,6 @@ export {
   menusForRole,
   sarangApiCall,
   syncPustakaDomain,
+  syncResourceDomain,
   syncWebsiteDomain
 };
