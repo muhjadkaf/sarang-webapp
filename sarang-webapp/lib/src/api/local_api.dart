@@ -247,6 +247,23 @@ class LocalApi {
     return Map<String, dynamic>.from(body['project'] as Map? ?? const {});
   }
 
+  Future<Map<String, dynamic>> updateProjectTemplate(String templateId, {
+    String? name,
+    String? description,
+    List<Map<String, dynamic>>? tasks,
+    List<Map<String, dynamic>>? milestones,
+    List<Map<String, dynamic>>? rab,
+  }) async {
+    final payload = <String, dynamic>{
+      if (name != null) 'name': name,
+      if (description != null) 'description': description,
+      if (tasks != null) 'tasks': tasks,
+      if (milestones != null) 'milestones': milestones,
+      if (rab != null) 'rab': rab,
+    };
+    return await _send('PUT', '/api/sarang/project-templates/${Uri.encodeComponent(templateId)}/update', payload: payload);
+  }
+
   Future<Map<String, dynamic>> approveSarangMembership(String id, {String roleCode = 'member', String? note}) async {
     final body = await _send('POST', '/api/sarang/memberships/${Uri.encodeComponent(id)}/approve',
         payload: {'role_code': roleCode, if (note != null) 'note': note});
@@ -276,6 +293,30 @@ class LocalApi {
     final raw = body['items'];
     if (raw is! List) return const [];
     return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<Map<String, dynamic>> createSarangDonation({
+    required String donorName,
+    required List<Map<String, dynamic>> allocations,
+    String? donorEmail,
+    String? donorPhone,
+    bool isAnonymous = false,
+    String? transferRef,
+    String? note,
+    String? paymentDate,
+  }) async {
+    final payload = <String, dynamic>{
+      'donor_name': donorName,
+      'allocations': allocations,
+      'is_anonymous': isAnonymous,
+    };
+    if (donorEmail != null && donorEmail.isNotEmpty) payload['donor_email'] = donorEmail;
+    if (donorPhone != null && donorPhone.isNotEmpty) payload['donor_phone'] = donorPhone;
+    if (transferRef != null && transferRef.isNotEmpty) payload['transfer_ref'] = transferRef;
+    if (note != null && note.isNotEmpty) payload['note'] = note;
+    if (paymentDate != null && paymentDate.isNotEmpty) payload['payment_date'] = paymentDate;
+    final body = await _send('POST', '/api/sarang/donations', payload: payload);
+    return Map<String, dynamic>.from(body as Map? ?? const {});
   }
 
   Future<Map<String, dynamic>> verifySarangDonation(String id) async {

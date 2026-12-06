@@ -150,13 +150,23 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                     const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: FilledButton.icon(
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _editTemplate(t),
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            label: const Text('Ubah'),
+                          ),
+                          FilledButton.icon(
                         onPressed: () async {
                           final created = await _createFromTemplate(t, ctx);
                           if (created && ctx.mounted) Navigator.of(ctx).pop();
                         },
                         icon: const Icon(Icons.add_task, size: 18),
                         label: const Text('Buat project'),
+                      ),
+                        ],
                       ),
                     ),
                   ],
@@ -221,6 +231,45 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Gagal membuat project: $e')));
       return false;
+    }
+  }
+
+  Future<void> _editTemplate(Map<String, dynamic> template) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final api = AppScope.of(context).api;
+    final nameCtrl = TextEditingController(text: '${template['name'] ?? ''}');
+    final descCtrl = TextEditingController(text: '${template['description'] ?? ''}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('Ubah template project'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama template')),
+            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Deskripsi')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(dctx, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) {
+      nameCtrl.dispose();
+      descCtrl.dispose();
+      return;
+    }
+    try {
+      await api.updateProjectTemplate('${template['id']}', name: nameCtrl.text.trim(), description: descCtrl.text.trim());
+      messenger.showSnackBar(const SnackBar(content: Text('Template diperbarui.')));
+      await _load();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Gagal memperbarui template: $e')));
+    } finally {
+      nameCtrl.dispose();
+      descCtrl.dispose();
     }
   }
 
