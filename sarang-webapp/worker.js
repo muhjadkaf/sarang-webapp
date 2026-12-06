@@ -864,6 +864,13 @@ async function syncNow(env) {
   }
 
   try {
+    await syncDonationDomain(env, settings, report);
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  try {
     await syncColonyDomain(env, settings, report);
   } catch (error) {
     if (/session|access denied/i.test(String(error))) throw error;
@@ -4316,6 +4323,38 @@ async function syncColonyDomain(env, settings, report) {
         status: r.sarang_status || 'draft',
         host: r.sarang_host || '',
         protocol_id: r.sarang_protocol_id || '',
+        updated_at: r.write_date,
+      }, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+}
+
+async function syncDonationDomain(env, settings, report) {
+  const watermarkKey = 'sync.donation_watermark';
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  // --- Pull only (donations are created/acted via Odoo endpoints) ---
+  try {
+    const rows = await odooCall(env, settings, 'sarang.donation', 'search_read', [[['write_date', '>', watermark]]], {
+      fields: ['id', 'name', 'state', 'amount', 'donor_name', 'project_id', 'write_date'],
+      limit: 200,
+      order: 'write_date asc',
+    });
+    for (const r of rows || []) {
+      const proj = Array.isArray(r.project_id) ? r.project_id : [r.project_id, ''];
+      await upsertOdooRecord(env, 'donasi', r.id, {
+        name: r.name,
+        state: r.state,
+        amount: r.amount || 0,
+        donor_name: r.donor_name || '',
+        project_id: proj[0] || null,
+        project_name: proj[1] || '',
         updated_at: r.write_date,
       }, r.write_date, watermark);
       if (String(r.write_date || '') > watermark) watermark = String(r.write_date);

@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+
+import 'package:http/http.dart' as http;
 
 import '../api/local_api.dart';
 
@@ -26,7 +29,22 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
   Future<void> _load() async {
     setState(() { _busy = true; _error = null; });
     try {
-      final items = await _api.sarangDonations(state: _state == 'all' ? null : _state);
+      await _api.sync();
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/donasi'));
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      final list = body is Map ? (body['items'] ?? []) : (body is List ? body : []);
+      final items = (list as List).whereType<Map>().map((e) {
+        final m = Map<String, dynamic>.from(e);
+        final d = m['data'];
+        if (d is Map) {
+          final merged = Map<String, dynamic>.from(d);
+          merged['id'] = merged['id'] ?? m['id'] ?? m['odoo_id'];
+          merged['odoo_id'] = merged['odoo_id'] ?? m['odoo_id'];
+          return merged;
+        }
+        return m;
+      }).where((e) => _state == 'all' || '${e['state']}' == _state).toList();
       setState(() { _items = items; });
     } catch (e) {
       setState(() { _error = '$e'; });
@@ -58,6 +76,41 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
     return 'Rp ${n.toStringAsFixed(0)}';
   }
 
+  Future<void> _createManual() async {
+    final donorCtrl = TextEditingController();
+    final projectCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Donasi manual'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: donorCtrl, decoration: const InputDecoration(labelText: 'Nama donatur')),
+            TextField(controller: projectCtrl, decoration: const InputDecoration(labelText: 'Project ID (Odoo)'), keyboardType: TextInputType.number),
+            TextField(controller: amountCtrl, decoration: const InputDecoration(labelText: 'Nominal'), keyboardType: TextInputType.number),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final projectId = int.tryParse(projectCtrl.text.trim());
+    final amount = double.tryParse(amountCtrl.text.trim());
+    if (projectId == null || amount == null || amount <= 0) {
+      setState(() { _error = 'Project ID dan nominal wajib valid.'; });
+      return;
+    }
+    await _act(() => _api.createSarangDonation(
+      donorName: donorCtrl.text.trim().isEmpty ? 'Donatur' : donorCtrl.text.trim(),
+      allocations: [{'project_id': projectId, 'amount': amount}],
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -70,6 +123,7 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
               const SizedBox(width: 8),
               Expanded(child: Text('Donasi Koloni (Odoo)', style: Theme.of(context).textTheme.titleMedium)),
               IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: _busy ? null : _createManual, icon: const Icon(Icons.add)),
             ],
           ),
         ),
