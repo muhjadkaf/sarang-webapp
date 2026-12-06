@@ -3182,6 +3182,41 @@ async function colonyCodeForSession(env, settings, session) {
   }
   return null;
 }
+async function handleSarangProjectTemplateUpdate(request, env, templateId) {
+  const session = await currentSession(request, env);
+  if (!session) return problem2(401, "unauthenticated", "Sesi berakhir. Masuk lagi.");
+  if (session.role !== "ratu" && session.role !== "admin") return problem2(403, "forbidden", "Hanya ratu/admin.");
+  const settings = await loadSettings(env);
+  const loginRes = await odooLogin(env, settings);
+  if (!loginRes.ok) return problem2(503, "odoo_unavailable", loginRes.message);
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  let tpl;
+  try {
+    const rows = await odooCall(env, settings, "project.project", "read", [[Number(templateId)], ["id", "name", "is_template"]]);
+    tpl = Array.isArray(rows) && rows.length ? rows[0] : null;
+  } catch (e) {
+    return problem2(500, "odoo_error", String(e));
+  }
+  if (!tpl || !tpl.is_template) return problem2(404, "not_found", "Template project tidak ditemukan.");
+  const vals = {};
+  if (body?.name) vals.name = String(body.name).trim();
+  if (body?.description !== void 0) vals.description = body.description ? String(body.description).trim() : false;
+  if (body?.date_start) vals.date_start = String(body.date_start);
+  if (body?.date) vals.date = String(body.date);
+  if (Object.keys(vals).length) {
+    try {
+      await odooCall(env, settings, "project.project", "write", [[Number(templateId)], vals]);
+    } catch (e) {
+      return problem2(500, "update_failed", String(e));
+    }
+  }
+  return jsonBody({ ok: true, id: Number(templateId) });
+}
 async function handleSarangMemberships(request, env, url) {
   const session = await currentSession(request, env);
   if (!session) return problem2(401, "unauthenticated", "Sesi berakhir. Masuk lagi.");
@@ -4367,6 +4402,7 @@ async function handleRequest(request, env, ctx) {
         const rest = decodeURIComponent(url.pathname.slice("/api/sarang/project-templates/".length));
         const parts = rest.split("/");
         if (parts[1] === "create") return handleSarangProjectTemplateCreate(request, env, parts[0]);
+        if (parts[1] === "update" && request.method === "PUT") return handleSarangProjectTemplateUpdate(request, env, parts[0]);
       }
       if (url.pathname === "/api/sarang/memberships") return handleSarangMemberships(request, env, url);
       if (url.pathname.startsWith("/api/sarang/memberships/")) {
@@ -4564,6 +4600,7 @@ export {
   handleSarangMembershipItem,
   handleSarangMemberships,
   handleSarangProjectTemplateCreate,
+  handleSarangProjectTemplateUpdate,
   handleSarangProjectTemplates,
   handleSarangProxy,
   handleSarangToken,
