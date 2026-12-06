@@ -1183,6 +1183,54 @@ async function syncPustakaDomain(env, settings, report) {
 async function syncResourceDomain(env, settings, report) {
   const watermarkKey = 'sync.resource_watermark';
   let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  // --- Push outbox for sarang_resource ---
+  try {
+    const pending = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of pending.results || []) {
+      if (row.collection !== 'sarang_resource') continue;
+      try {
+        if (row.op === 'delete') {
+          if (row.odoo_id) await odooCall(env, settings, 'sarang.resource', 'unlink', [[row.odoo_id]]);
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          await env.DB.prepare('DELETE FROM records WHERE id = ? AND deleted = 1').bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+        const record = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0').bind(row.record_id).first();
+        if (!record) { await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run(); continue; }
+        const data = recordData(record);
+        const payload = {
+          name: String(data.name || '').trim() || 'Sumber Daya',
+          kind: data.kind === 'facility' ? 'facility' : 'commodity',
+          unit: data.unit ? String(data.unit).trim() : false,
+          active: data.active !== false,
+        };
+        if (data.department_id) payload.department_id = Number(data.department_id);
+        let odooId = row.odoo_id || record.odoo_id;
+        if (odooId) {
+          await odooCall(env, settings, 'sarang.resource', 'write', [[odooId], payload]);
+        } else {
+          odooId = await odooCall(env, settings, 'sarang.resource', 'create', [payload]);
+        }
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?").bind(record.id, row.id).run();
+        const newer = await env.DB.prepare('SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?').bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, dirty = ? WHERE id = ?').bind(odooId, remaining > 0 ? 1 : 0, record.id).run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message = String(error).split('\n')[0];
+        await env.DB.prepare("UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?").bind(attempts, message, attempts, row.id).run();
+        if (/session|access denied/i.test(message)) throw error;
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  // --- Pull ---
   try {
     const rows = await odooCall(env, settings, 'sarang.resource', 'search_read', [[['write_date', '>', watermark]]], {
       fields: ['id', 'name', 'kind', 'unit', 'department_id', 'active', 'version', 'sarang_protocol_id', 'write_date'],
