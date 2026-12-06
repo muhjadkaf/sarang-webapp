@@ -177,7 +177,7 @@ class _SarangTemplateEditorScreenState extends State<SarangTemplateEditorScreen>
           const SizedBox(height: 12),
           TextField(controller: _descCtrl, decoration: const InputDecoration(labelText: 'Deskripsi'), maxLines: 3),
           const SizedBox(height: 20),
-          _section('Task', _tasks, onAdd: () => setState(() => _tasks.add(_TaskLine())), builder: (i) {
+          _section('Task', _tasks, onAdd: () => setState(() => _tasks.add(_TaskLine())), onReorder: (o,n){ setState(() { if (n>o) n--; final x=_tasks.removeAt(o); _tasks.insert(n,x); }); }, builder: (i) {
             final t = _tasks[i];
             return Card(
               child: Padding(
@@ -191,7 +191,7 @@ class _SarangTemplateEditorScreenState extends State<SarangTemplateEditorScreen>
               ),
             );
           }),
-          _section('Milestone', _milestones, onAdd: () => setState(() => _milestones.add(_MilestoneLine())), builder: (i) {
+          _section('Milestone', _milestones, onAdd: () => setState(() => _milestones.add(_MilestoneLine())), onReorder: (o,n){ setState(() { if (n>o) n--; final x=_milestones.removeAt(o); _milestones.insert(n,x); }); }, builder: (i) {
             final m = _milestones[i];
             return Card(
               child: Padding(
@@ -205,7 +205,7 @@ class _SarangTemplateEditorScreenState extends State<SarangTemplateEditorScreen>
               ),
             );
           }),
-          _section('RAB', _rab, onAdd: () => setState(() => _rab.add(_RabLine())), builder: (i) {
+          _section('RAB', _rab, onAdd: () => setState(() => _rab.add(_RabLine())), onReorder: (o,n){ setState(() { if (n>o) n--; final x=_rab.removeAt(o); _rab.insert(n,x); }); }, builder: (i) {
             final r = _rab[i];
             return Card(
               child: Padding(
@@ -232,7 +232,7 @@ class _SarangTemplateEditorScreenState extends State<SarangTemplateEditorScreen>
     );
   }
 
-  Widget _section(String title, List<dynamic> items, {required VoidCallback onAdd, required Widget Function(int) builder}) {
+  Widget _section(String title, List<dynamic> items, {required VoidCallback onAdd, required Widget Function(int) builder, required void Function(int, int) onReorder}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -242,7 +242,15 @@ class _SarangTemplateEditorScreenState extends State<SarangTemplateEditorScreen>
           IconButton(onPressed: onAdd, icon: const Icon(Icons.add)),
         ]),
         if (items.isEmpty) const Text('Belum ada item.'),
-        for (int i = 0; i < items.length; i++) builder(i),
+        ReorderableListView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          onReorder: onReorder,
+          children: [
+            for (int i = 0; i < items.length; i++)
+              KeyedSubtree(key: ValueKey(items[i]), child: builder(i)),
+          ],
+        ),
       ],
     );
   }
