@@ -3449,6 +3449,12 @@ async function handleRequest(request, env, ctx) {
         if (url.pathname === '/api/freebuff/register' && request.method === 'POST') return handleFreebuffRegister(request, env);
         if (url.pathname === '/api/state' && request.method === 'GET') return handleState(request, env, ctx);
         if (url.pathname === '/api/records') return handleRecords(request, env, url);
+        if (url.pathname.startsWith('/api/records/') && request.method === 'GET') {
+          const collection = decodeURIComponent(url.pathname.slice('/api/records/'.length));
+          const patched = new URL(url);
+          patched.searchParams.set('collection', collection);
+          return handleRecords(request, env, patched);
+        }
         if (url.pathname.startsWith('/api/records/') && request.method === 'DELETE') {
           return handleDelete(request, env, decodeURIComponent(url.pathname.slice('/api/records/'.length)));
         }

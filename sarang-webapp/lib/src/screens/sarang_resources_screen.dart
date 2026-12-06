@@ -29,14 +29,24 @@ class _SarangResourcesScreenState extends State<SarangResourcesScreen> {
   Future<void> _load() async {
     setState(() { _busy = true; _error = null; });
     try {
-      final response = await http.get(Uri.parse('${_api.baseUrl}/api/sarang/resources?limit=200'));
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/sarang_resource'));
       final body = jsonDecode(response.body);
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
-      final list = body is List ? body : (body is Map ? (body['items'] ?? body['data'] ?? []) : []);
+      final list = body is Map ? (body['items'] ?? body['data'] ?? []) : (body is List ? body : []);
       setState(() {
-        _items = (list as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _items = (list as List).whereType<Map>().map((e) {
+          final row = Map<String, dynamic>.from(e);
+          final data = row['data'];
+          if (data is Map) {
+            final merged = Map<String, dynamic>.from(data);
+            merged['id'] = merged['id'] ?? row['id'];
+            merged['odoo_id'] = merged['odoo_id'] ?? row['odoo_id'];
+            return merged;
+          }
+          return row;
+        }).toList();
       });
     } catch (e) {
       setState(() { _error = '$e'; });
@@ -99,6 +109,7 @@ class _SarangResourcesScreenState extends State<SarangResourcesScreen> {
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       setState(() { _error = '$e'; });
@@ -128,6 +139,7 @@ class _SarangResourcesScreenState extends State<SarangResourcesScreen> {
         final body = jsonDecode(response.body);
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       setState(() { _error = '$e'; });
