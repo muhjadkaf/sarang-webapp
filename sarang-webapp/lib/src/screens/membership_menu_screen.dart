@@ -117,8 +117,15 @@ class _MembershipMenuScreenState extends State<MembershipMenuScreen> {
   Future<void> _loadSarang() async {
     setState(() => _loadingSarang = true);
     try {
-      final items = await AppScope.of(context).api.sarangMemberships(status: 'pending');
+      await AppScope.of(context).api.sync();
+      final records = await AppScope.of(context).api.records('sarang_membership');
       if (!mounted) return;
+      final items = records.map((r) {
+        final m = Map<String, dynamic>.from(r.data);
+        m['id'] = m['id'] ?? r.odooId ?? r.id;
+        m['odoo_id'] = m['odoo_id'] ?? r.odooId;
+        return m;
+      }).where((m) => '${m['status'] ?? ''}' == 'pending').toList();
       setState(() {
         _sarangPending = items;
         _loadingSarang = false;
@@ -169,6 +176,7 @@ class _MembershipMenuScreenState extends State<MembershipMenuScreen> {
       } else if (action == 'block') {
         await AppScope.of(context).api.blockSarangMembership(id);
       }
+      await AppScope.of(context).api.sync();
       await _loadSarang();
       messenger.showSnackBar(const SnackBar(content: Text('Permintaan diperbarui.')));
     } catch (e) {
