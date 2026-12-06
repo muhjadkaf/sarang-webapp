@@ -29,14 +29,24 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
   Future<void> _load() async {
     setState(() { _busy = true; _error = null; });
     try {
-      final response = await http.get(Uri.parse('${_api.baseUrl}/api/sarang/missions?limit=200'));
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/misi'));
       final body = jsonDecode(response.body);
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
       final list = body is Map ? (body['items'] ?? []) : (body is List ? body : []);
       setState(() {
-        _items = (list as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _items = (list as List).whereType<Map>().map((e) {
+          final m = Map<String, dynamic>.from(e);
+          final data = m['data'];
+          if (data is Map) {
+            final merged = Map<String, dynamic>.from(data);
+            merged['id'] = merged['id'] ?? m['id'];
+            merged['odoo_id'] = merged['odoo_id'] ?? m['odoo_id'];
+            return merged;
+          }
+          return m;
+        }).toList();
       });
     } catch (e) {
       setState(() { _error = '$e'; });
@@ -87,6 +97,7 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal menyimpan: $e')));
@@ -147,6 +158,7 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
       );
       final b2 = jsonDecode(r2.body);
       if (r2.statusCode >= 400) throw Exception(b2 is Map ? (b2['detail'] ?? b2['title'] ?? r2.body) : r2.body);
+      await _api.sync();
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal konfirmasi: $e')));
@@ -169,6 +181,7 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal transisi: $e')));
@@ -227,6 +240,7 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengubah: $e')));
@@ -257,6 +271,7 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal membatalkan: $e')));
