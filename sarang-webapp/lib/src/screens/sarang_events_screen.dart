@@ -62,6 +62,47 @@ class _SarangEventsScreenState extends State<SarangEventsScreen> {
     _load(reset: true);
   }
 
+  Future<void> _createEvent() async {
+    final typeCtrl = TextEditingController(text: 'mission.created');
+    final subjectCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Event manual'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: typeCtrl, decoration: const InputDecoration(labelText: 'Tipe event')),
+            TextField(controller: subjectCtrl, decoration: const InputDecoration(labelText: 'Subject')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final uri = Uri.parse('${_api.baseUrl}/api/sarang/events');
+      final response = await http.post(
+        uri,
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({'type': typeCtrl.text.trim(), 'subject': subjectCtrl.text.trim()}),
+      );
+      if (response.statusCode >= 400) {
+        final body = jsonDecode(response.body);
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load(reset: true);
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -74,6 +115,7 @@ class _SarangEventsScreenState extends State<SarangEventsScreen> {
               const SizedBox(width: 8),
               Expanded(child: Text('Event Audit (Odoo)', style: Theme.of(context).textTheme.titleMedium)),
               IconButton(onPressed: _busy ? null : () => _load(reset: true), icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: _busy ? null : _createEvent, icon: const Icon(Icons.add)),
             ],
           ),
         ),

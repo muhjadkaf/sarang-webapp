@@ -18,7 +18,7 @@ Tanggal audit: 2026-12-06.
 | `sarang_core` / membership | Worker direct model, Flutter approval UI | Belum ada mirror D1/outbox; update status hanya proxy langsung. |
 | `sarang_project` / missions | GET/POST/PUT/DELETE + transition/confirmation/evidence | Selesai: metadata misi dapat diubah dan misi dapat dibatalkan/arsipkan. |
 | `sarang_project` / templates | GET + create | Belum ada update template, RAB, task, milestone via API. |
-| `sarang_events` | GET audit event | Tidak ada create manual; event hanya emit dari model lain. |
+| `sarang_events` | GET + POST (manual) audit event | Selesai: event manual dapat dibuat dari client via gateway dengan gate steward/admin dan validasi tipe event. |
 | `sarang_theater` | GET/POST/PUT/DELETE/live/session/ack/scenes | Selesai: metadata teater dapat diubah dan teater dapat diarsipkan. Sesi lanjut tetap gap. |
 | `sarang_donation` | GET + POST (manual) + verify/reject/post/reverse + public form | Selesai: donasi manual dapat dibuat dari client via gateway (draft, submit opsional), dengan alokasi proyek dan gate ratu/admin. |
 | `sarang_products` | GET list/detail | Belum ada create/update produk dari client. |
