@@ -48,7 +48,7 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post', 'web_gallery', 'project_activity', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote', 'sarang_resource']);
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post', 'web_gallery', 'project_activity', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote', 'sarang_resource', 'sarang_membership']);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
@@ -860,6 +860,13 @@ async function syncNow(env) {
   try {
     await syncPustakaDomain(env, settings, report);
   } catch (error) {
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  try {
+    await syncMembershipDomain(env, settings, report);
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
     if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
   }
 
@@ -3982,6 +3989,98 @@ async function syncMissionDomain(env, settings, report) {
         due: r.due || '',
         version: r.version || 1,
         protocol_id: r.protocol_id || '',
+        updated_at: r.write_date,
+      }, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+}
+
+async function syncMembershipDomain(env, settings, report) {
+  const watermarkKey = 'sync.membership_watermark';
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  // --- Push outbox for sarang_membership ---
+  try {
+    const pending = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of pending.results || []) {
+      if (row.collection !== 'sarang_membership') continue;
+      try {
+        if (row.op === 'delete') {
+          if (row.odoo_id) await odooCall(env, settings, 'sarang.membership', 'unlink', [[row.odoo_id]]);
+          await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
+          await env.DB.prepare('DELETE FROM records WHERE id = ? AND deleted = 1').bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+        const record = await env.DB.prepare('SELECT * FROM records WHERE id = ? AND deleted = 0').bind(row.record_id).first();
+        if (!record) { await env.DB.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run(); continue; }
+        const data = recordData(record);
+        const payload = {
+          kind: data.kind === 'colony' ? 'colony' : 'member',
+          status: data.status || 'pending',
+          role_code: data.role_code || 'member',
+          fee_mode: data.fee_mode === 'paid' ? 'paid' : 'free',
+          approval_mode: data.approval_mode || 'steward',
+          active: data.active !== false,
+        };
+        if (data.employee_id) payload.employee_id = Number(data.employee_id);
+        if (data.department_id) payload.department_id = Number(data.department_id);
+        if (data.fee_amount !== undefined) payload.fee_amount = Number(data.fee_amount || 0);
+        if (data.valid_until) payload.valid_until = String(data.valid_until);
+        if (data.decision_note) payload.decision_note = String(data.decision_note);
+        let odooId = row.odoo_id || record.odoo_id;
+        if (odooId) {
+          await odooCall(env, settings, 'sarang.membership', 'write', [[odooId], payload]);
+        } else {
+          odooId = await odooCall(env, settings, 'sarang.membership', 'create', [payload]);
+        }
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?").bind(record.id, row.id).run();
+        const newer = await env.DB.prepare('SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?').bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, dirty = ? WHERE id = ?').bind(odooId, remaining > 0 ? 1 : 0, record.id).run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message = String(error).split('\n')[0];
+        await env.DB.prepare("UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?").bind(attempts, message, attempts, row.id).run();
+        if (/session|access denied/i.test(message)) throw error;
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  // --- Pull ---
+  try {
+    const rows = await odooCall(env, settings, 'sarang.membership', 'search_read', [[['write_date', '>', watermark]]], {
+      fields: ['id', 'employee_id', 'department_id', 'kind', 'status', 'role_code', 'fee_mode', 'fee_amount', 'approval_mode', 'valid_until', 'decision_note', 'active', 'write_date'],
+      limit: 200,
+      order: 'write_date asc',
+    });
+    for (const r of rows || []) {
+      const emp = Array.isArray(r.employee_id) ? r.employee_id : [r.employee_id, ''];
+      const dept = Array.isArray(r.department_id) ? r.department_id : [r.department_id, ''];
+      await upsertOdooRecord(env, 'sarang_membership', r.id, {
+        employee_id: emp[0] || null,
+        employee_name: emp[1] || '',
+        department_id: dept[0] || null,
+        department_name: dept[1] || '',
+        kind: r.kind || 'member',
+        status: r.status || 'pending',
+        role_code: r.role_code || 'member',
+        fee_mode: r.fee_mode || 'free',
+        fee_amount: r.fee_amount || 0,
+        approval_mode: r.approval_mode || 'steward',
+        valid_until: r.valid_until || '',
+        decision_note: r.decision_note || '',
+        active: !!r.active,
         updated_at: r.write_date,
       }, r.write_date, watermark);
       if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
