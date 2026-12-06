@@ -55,6 +55,56 @@ class _SarangProductsScreenState extends State<SarangProductsScreen> {
     _load();
   }
 
+  Future<void> _createProduct() async {
+    final nameCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    final priceCtrl = TextEditingController();
+    final categoryCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Produk baru'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama')),
+            TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Kode')),
+            TextField(controller: priceCtrl, decoration: const InputDecoration(labelText: 'Harga'), keyboardType: TextInputType.number),
+            TextField(controller: categoryCtrl, decoration: const InputDecoration(labelText: 'Kategori')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final uri = Uri.parse('${_api.baseUrl}/api/sarang/products');
+      final response = await http.post(
+        uri,
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'name': nameCtrl.text.trim(),
+          'code': codeCtrl.text.trim(),
+          'price': double.tryParse(priceCtrl.text.trim()) ?? 0,
+          'category': categoryCtrl.text.trim(),
+        }),
+      );
+      if (response.statusCode >= 400) {
+        final body = jsonDecode(response.body);
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -67,6 +117,7 @@ class _SarangProductsScreenState extends State<SarangProductsScreen> {
               const SizedBox(width: 8),
               Expanded(child: Text('Katalog Produk (Odoo)', style: Theme.of(context).textTheme.titleMedium)),
               IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: _busy ? null : _createProduct, icon: const Icon(Icons.add)),
             ],
           ),
         ),
