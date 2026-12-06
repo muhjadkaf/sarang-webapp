@@ -28,4 +28,24 @@ void main() {
     final api = LocalApi(baseUrl: 'http://example.test', httpClient: client);
     expect(() => api.records('sarang_membership'), throwsA(isA<ApiProblem>()));
   });
+
+  test('records(sarang_membership) handles empty state', () async {
+    final client = MockClient((request) async {
+      return http.Response(jsonEncode({'items': []}), 200);
+    });
+    final api = LocalApi(baseUrl: 'http://example.test', httpClient: client);
+    final items = await api.records('sarang_membership');
+    expect(items, isEmpty);
+  });
+
+  test('sync succeeds', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, '/api/sync');
+      return http.Response(jsonEncode({'pushed': 0, 'pulled': 0, 'message': null}), 200);
+    });
+    final api = LocalApi(baseUrl: 'http://example.test', httpClient: client);
+    final report = await api.sync();
+    expect(report.pushed, 0);
+  });
+
 }
