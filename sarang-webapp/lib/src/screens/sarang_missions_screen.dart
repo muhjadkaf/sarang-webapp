@@ -177,6 +177,94 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
     }
   }
 
+  Future<void> _edit(Map<String, dynamic> item) async {
+    final id = item['id'];
+    if (id == null) return;
+    final titleCtrl = TextEditingController(text: item['title']?.toString() ?? '');
+    final descCtrl = TextEditingController(text: item['description']?.toString() ?? '');
+    final dueCtrl = TextEditingController(text: item['due']?.toString() ?? '');
+    bool proofRequired = item['proof_required'] == true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) => AlertDialog(
+        title: const Text('Ubah misi'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Judul')),
+              TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Deskripsi'), maxLines: 3),
+              TextField(controller: dueCtrl, decoration: const InputDecoration(labelText: 'Tenggat (ISO)')),
+              SwitchListTile(
+                title: const Text('Wajib bukti'),
+                value: proofRequired,
+                onChanged: (v) => setSt(() => proofRequired = v),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      )),
+    );
+    if (ok != true || !mounted) return;
+    setState(() { _busy = true; });
+    try {
+      final payload = <String, dynamic>{
+        if (titleCtrl.text.trim().isNotEmpty) 'title': titleCtrl.text.trim(),
+        'description': descCtrl.text.trim(),
+        'due': dueCtrl.text.trim().isEmpty ? null : dueCtrl.text.trim(),
+        'proof_required': proofRequired,
+      };
+      final response = await http.put(
+        Uri.parse('${_api.baseUrl}/api/sarang/missions/$id'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengubah: $e')));
+    } finally {
+      if (mounted) setState(() { _busy = false; });
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> item) async {
+    final id = item['id'];
+    if (id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan/arsipkan misi'),
+        content: Text('Batalkan misi ${item['title'] ?? id}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Batalkan')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() { _busy = true; });
+    try {
+      final response = await http.delete(Uri.parse('${_api.baseUrl}/api/sarang/missions/$id'));
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal membatalkan: $e')));
+    } finally {
+      if (mounted) setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -217,19 +305,25 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
                                   subtitle: Text('${item['template'] ?? ''} · ${item['state'] ?? ''}'),
                                   trailing: PopupMenuButton<String>(
                                     onSelected: (v) {
-                                      if (v == 'confirm') {
+                                      if (v == 'edit') {
+                                        _edit(item);
+                                      } else if (v == 'confirm') {
                                         _confirm(item);
+                                      } else if (v == 'delete') {
+                                        _delete(item);
                                       } else {
                                         _transition(item, v);
                                       }
                                     },
                                     itemBuilder: (_) => const [
+                                      PopupMenuItem(value: 'edit', child: Text('Ubah')),
                                       PopupMenuItem(value: 'accept', child: Text('Terima')),
                                       PopupMenuItem(value: 'start', child: Text('Mulai')),
                                       PopupMenuItem(value: 'report_done', child: Text('Lapor selesai')),
                                       PopupMenuItem(value: 'confirm', child: Text('Konfirmasi (bukti)')),
                                       PopupMenuItem(value: 'reopen', child: Text('Buka ulang')),
                                       PopupMenuItem(value: 'cancel', child: Text('Batalkan')),
+                                      PopupMenuItem(value: 'delete', child: Text('Hapus/arsipkan')),
                                     ],
                                   ),
                                 ),

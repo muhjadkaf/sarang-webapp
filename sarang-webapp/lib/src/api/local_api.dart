@@ -265,6 +265,41 @@ class LocalApi {
     return Map<String, dynamic>.from(body['record'] as Map? ?? const {});
   }
 
+  Future<List<Map<String, dynamic>>> sarangDonations({String? state, String? projectId}) async {
+    final params = <String, String>{};
+    if (state != null && state.isNotEmpty) params['state'] = state;
+    if (projectId != null && projectId.isNotEmpty) params['project_id'] = projectId;
+    final path = params.isEmpty
+        ? '/api/sarang/donations'
+        : '/api/sarang/donations?${params.entries.map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+    final body = await _send('GET', path);
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<Map<String, dynamic>> verifySarangDonation(String id) async {
+    final body = await _send('POST', '/api/sarang/donations/${Uri.encodeComponent(id)}/verify');
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> rejectSarangDonation(String id, {String? reason}) async {
+    final body = await _send('POST', '/api/sarang/donations/${Uri.encodeComponent(id)}/reject',
+        payload: {if (reason != null) 'reason': reason});
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> postSarangDonation(String id) async {
+    final body = await _send('POST', '/api/sarang/donations/${Uri.encodeComponent(id)}/post');
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> reverseSarangDonation(String id, {String? reason}) async {
+    final body = await _send('POST', '/api/sarang/donations/${Uri.encodeComponent(id)}/reverse',
+        payload: {if (reason != null) 'reason': reason});
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
   Future<List<LocalRecord>> pustakaBooks({String? libraryId, String? query}) async {
     final params = <String, String>{};
     if (libraryId != null && libraryId.isNotEmpty) params['library_id'] = libraryId;

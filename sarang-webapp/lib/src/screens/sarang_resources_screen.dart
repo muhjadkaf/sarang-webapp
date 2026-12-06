@@ -51,6 +51,91 @@ class _SarangResourcesScreenState extends State<SarangResourcesScreen> {
     _load();
   }
 
+  Future<void> _submit({Map<String, dynamic>? existing}) async {
+    final nameController = TextEditingController(text: existing?['name']?.toString() ?? '');
+    String kind = existing?['kind']?.toString() ?? 'commodity';
+    final unitController = TextEditingController(text: existing?['unit']?.toString() ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(existing == null ? 'Tambah Sumber Daya' : 'Ubah Sumber Daya'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama')),
+            DropdownButtonFormField<String>(
+              initialValue: kind,
+              decoration: const InputDecoration(labelText: 'Jenis'),
+              items: const [
+                DropdownMenuItem(value: 'commodity', child: Text('Komoditas')),
+                DropdownMenuItem(value: 'facility', child: Text('Fasilitas')),
+              ],
+              onChanged: (v) { if (v != null) kind = v; },
+            ),
+            TextField(controller: unitController, decoration: const InputDecoration(labelText: 'Satuan')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final payload = {
+        'name': nameController.text.trim(),
+        'kind': kind,
+        'unit': unitController.text.trim(),
+      };
+      final uri = existing == null
+          ? Uri.parse('${_api.baseUrl}/api/sarang/resources')
+          : Uri.parse('${_api.baseUrl}/api/sarang/resources/${Uri.encodeComponent('${existing['odoo_id'] ?? existing['id']}')}');
+      final response = existing == null
+          ? await http.post(uri, headers: {'content-type': 'application/json'}, body: jsonEncode(payload))
+          : await http.put(uri, headers: {'content-type': 'application/json'}, body: jsonEncode(payload));
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Hapus Sumber Daya'),
+        content: Text('Hapus ${item['name'] ?? item['id']}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Hapus')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final uri = Uri.parse('${_api.baseUrl}/api/sarang/resources/${Uri.encodeComponent('${item['odoo_id'] ?? item['id']}')}');
+      final response = await http.delete(uri);
+      if (response.statusCode >= 400) {
+        final body = jsonDecode(response.body);
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -63,6 +148,7 @@ class _SarangResourcesScreenState extends State<SarangResourcesScreen> {
               const SizedBox(width: 8),
               Expanded(child: Text('Sumber Daya Koloni (Odoo)', style: Theme.of(context).textTheme.titleMedium)),
               IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: _busy ? null : () => _submit(), icon: const Icon(Icons.add)),
             ],
           ),
         ),
@@ -84,7 +170,14 @@ class _SarangResourcesScreenState extends State<SarangResourcesScreen> {
                               child: ListTile(
                                 leading: const Icon(Icons.category_outlined),
                                 title: Text('${item['name'] ?? item['id'] ?? '-'}'),
-                                subtitle: Text('${item['kind'] ?? ''}'),
+                                subtitle: Text('${item['kind'] ?? ''}${item['unit'] != null ? ' · ${item['unit']}' : ''}'),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(onPressed: _busy ? null : () => _submit(existing: item), icon: const Icon(Icons.edit_outlined)),
+                                    IconButton(onPressed: _busy ? null : () => _delete(item), icon: const Icon(Icons.delete_outline)),
+                                  ],
+                                ),
                               ),
                             );
                           },

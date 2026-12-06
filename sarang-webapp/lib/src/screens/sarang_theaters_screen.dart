@@ -147,6 +147,110 @@ class _SarangTheatersScreenState extends State<SarangTheatersScreen> {
     _load();
   }
 
+  Future<void> _editTheater(Map<String, dynamic> item) async {
+    final slug = item['slug']?.toString();
+    if (slug == null || slug.isEmpty) return;
+    final nameCtrl = TextEditingController(text: item['title']?.toString() ?? item['name']?.toString() ?? '');
+    final channelCtrl = TextEditingController(text: item['channel']?.toString() ?? '');
+    final usernameCtrl = TextEditingController(text: item['tiktok_username']?.toString() ?? '');
+    final storyUrlCtrl = TextEditingController(text: item['story_url']?.toString() ?? '');
+    final noteCtrl = TextEditingController(text: '');
+    String brand = item['brand']?.toString() ?? 'lokal';
+    bool active = item['active'] != false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) => AlertDialog(
+        title: const Text('Ubah teater'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama')),
+              DropdownButtonFormField<String>(
+                initialValue: brand,
+                decoration: const InputDecoration(labelText: 'Brand'),
+                items: const [
+                  DropdownMenuItem(value: 'lokal', child: Text('LOKAL')),
+                  DropdownMenuItem(value: 'alkaff', child: Text('ALKAFF')),
+                  DropdownMenuItem(value: 'retro', child: Text('Retro')),
+                ],
+                onChanged: (v) { if (v != null) setSt(() => brand = v); },
+              ),
+              TextField(controller: channelCtrl, decoration: const InputDecoration(labelText: 'Kanal')),
+              TextField(controller: usernameCtrl, decoration: const InputDecoration(labelText: 'Username TikTok')),
+              TextField(controller: storyUrlCtrl, decoration: const InputDecoration(labelText: 'URL tayang')),
+              TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Catatan'), maxLines: 3),
+              SwitchListTile(title: const Text('Aktif'), value: active, onChanged: (v) => setSt(() => active = v)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      )),
+    );
+    if (ok != true || !mounted) return;
+    setState(() { _busy = true; });
+    try {
+      final payload = <String, dynamic>{
+        'name': nameCtrl.text.trim(),
+        'brand': brand,
+        'channel': channelCtrl.text.trim(),
+        'tiktok_username': usernameCtrl.text.trim(),
+        'story_url': storyUrlCtrl.text.trim(),
+        'note': noteCtrl.text.trim(),
+        'active': active,
+      };
+      final response = await http.put(
+        Uri.parse('${_api.baseUrl}/api/sarang/theaters/$slug'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+      if (_selectedSlug == slug) await _detailOf(slug);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengubah: $e')));
+    } finally {
+      if (mounted) setState(() { _busy = false; });
+    }
+  }
+
+  Future<void> _archiveTheater(Map<String, dynamic> item) async {
+    final slug = item['slug']?.toString();
+    if (slug == null || slug.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Arsipkan teater'),
+        content: Text('Arsipkan teater ${item['title'] ?? slug}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Arsipkan')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() { _busy = true; });
+    try {
+      final response = await http.delete(Uri.parse('${_api.baseUrl}/api/sarang/theaters/$slug'));
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+      if (_selectedSlug == slug) setState(() { _selectedSlug = null; _detail = null; _scenes = const []; });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengarsipkan: $e')));
+    } finally {
+      if (mounted) setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -184,7 +288,14 @@ class _SarangTheatersScreenState extends State<SarangTheatersScreen> {
                                     child: ListTile(
                                       title: Text('${t['name'] ?? t['slug'] ?? '-'}'),
                                       subtitle: Text('${t['slug'] ?? ''} · ${t['state'] ?? ''}'),
-                                      trailing: const Icon(Icons.chevron_right),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(onPressed: _busy ? null : () => _editTheater(t), icon: const Icon(Icons.edit_outlined), tooltip: 'Ubah'),
+                                          IconButton(onPressed: _busy ? null : () => _archiveTheater(t), icon: const Icon(Icons.archive_outlined), tooltip: 'Arsipkan'),
+                                          const Icon(Icons.chevron_right),
+                                        ],
+                                      ),
                                       onTap: () => _detailOf('${t['slug']}'),
                                     ),
                                   )),

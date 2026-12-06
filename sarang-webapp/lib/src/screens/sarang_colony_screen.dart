@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../api/local_api.dart';
 
-/// Mini-app **Info Koloni (Odoo)** via gateway `/v1/colony`.
+/// Mini-app **Info & Pengaturan Koloni (Odoo)** via gateway `/v1/colony`.
 class SarangColonyScreen extends StatefulWidget {
   const SarangColonyScreen({super.key});
 
@@ -48,6 +48,69 @@ class _SarangColonyScreenState extends State<SarangColonyScreen> {
     _load();
   }
 
+  Future<void> _edit() async {
+    if (_data == null) return;
+    final nameController = TextEditingController(text: _data!['name']?.toString() ?? '');
+    final codeController = TextEditingController(text: _data!['code']?.toString() ?? '');
+    final hostController = TextEditingController(text: _data!['host']?.toString() ?? '');
+    String status = _data!['status']?.toString() ?? 'draft';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Ubah Koloni'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama')),
+              TextField(controller: codeController, decoration: const InputDecoration(labelText: 'Kode')),
+              TextField(controller: hostController, decoration: const InputDecoration(labelText: 'Host')),
+              DropdownButtonFormField<String>(
+                initialValue: status,
+                decoration: const InputDecoration(labelText: 'Status'),
+                items: const [
+                  DropdownMenuItem(value: 'draft', child: Text('Draf')),
+                  DropdownMenuItem(value: 'active', child: Text('Aktif')),
+                  DropdownMenuItem(value: 'suspended', child: Text('Ditangguhkan')),
+                  DropdownMenuItem(value: 'archived', child: Text('Diarsipkan')),
+                ],
+                onChanged: (v) { if (v != null) setDialogState(() { status = v; }); },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+            ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Simpan')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final payload = {
+        'name': nameController.text.trim(),
+        'code': codeController.text.trim(),
+        'host': hostController.text.trim(),
+        'status': status,
+      };
+      final response = await http.put(
+        Uri.parse('${_api.baseUrl}/api/sarang/colony'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      final body = jsonDecode(response.body);
+      if (response.statusCode >= 400) {
+        throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
+      }
+      await _load();
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -59,9 +122,10 @@ class _SarangColonyScreenState extends State<SarangColonyScreen> {
             children: [
               const Icon(Icons.apartment_outlined),
               const SizedBox(width: 8),
-              Text('Info Koloni (Odoo)', style: Theme.of(context).textTheme.titleMedium),
+              Text('Info & Pengaturan Koloni (Odoo)', style: Theme.of(context).textTheme.titleMedium),
               const Spacer(),
               IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: _busy || _data == null ? null : _edit, icon: const Icon(Icons.edit_outlined)),
             ],
           ),
           const SizedBox(height: 12),
@@ -78,7 +142,7 @@ class _SarangColonyScreenState extends State<SarangColonyScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SizedBox(width: 120, child: Text('${e.key}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                        SizedBox(width: 160, child: Text(e.key, style: const TextStyle(fontWeight: FontWeight.bold))),
                         Expanded(child: SelectableText('${e.value}')),
                       ],
                     ),

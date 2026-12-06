@@ -2522,6 +2522,27 @@ async function sessionOwnsWebsite(env, settings, session, data) {
   const code = websiteColonyCode(data);
   return !!code && code === myColony.toLowerCase();
 }
+function corsJsonBody(data, status = 200, cache2 = "public, max-age=60") {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": cache2,
+      "access-control-allow-origin": "*"
+    }
+  });
+}
+function corsPreflight() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": "content-type",
+      "access-control-max-age": "86400"
+    }
+  });
+}
 async function handlePublicWebsiteProjects(request, env, domain) {
   try {
     await ensureSchema(env);
@@ -2578,7 +2599,93 @@ async function handlePublicWebsiteProjects(request, env, domain) {
       published_at: data.published_at || null
     };
   });
-  return jsonBody({ website: website ? recordFromRow(website) : null, items });
+  return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+async function handlePublicDonation(request, env, domain) {
+  try {
+    await ensureSchema(env);
+  } catch {
+  }
+  const host = String(domain || "").replace(/^https?:\/\//i, "").split("/")[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+  if (!colony) return corsJsonBody({ detail: "Domain situs tidak dikenal." }, 400, "no-store");
+  const length = Number(request.headers.get("content-length") || 0);
+  if (length > 8e6) return corsJsonBody({ detail: "Berkas terlalu besar." }, 413, "no-store");
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return corsJsonBody({ detail: "Body JSON tidak sah." }, 400, "no-store");
+  }
+  const projectId = Number(body?.project_id);
+  const amount = Number(body?.amount);
+  const donorName = String(body?.donor_name || "").trim();
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    return corsJsonBody({ detail: "Proyek donasi wajib dipilih." }, 422, "no-store");
+  }
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12) {
+    return corsJsonBody({ detail: "Nominal donasi tidak sah." }, 422, "no-store");
+  }
+  if (!donorName) {
+    return corsJsonBody({ detail: "Nama donatur wajib diisi." }, 422, "no-store");
+  }
+  let project = null;
+  try {
+    project = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND json_extract(data, '$.odoo_project_id') = ? AND json_extract(data, '$.is_published') = 1 LIMIT 1"
+    ).bind(projectId).first();
+  } catch {
+    project = null;
+  }
+  if (!project) {
+    return corsJsonBody({ detail: "Proyek ini tidak sedang membuka donasi." }, 404, "no-store");
+  }
+  const projectData = recordData(project);
+  const projectColony = String(projectData.colony_code || "").toLowerCase();
+  if (projectColony && projectColony !== colony) {
+    return corsJsonBody({ detail: "Proyek bukan milik situs ini." }, 403, "no-store");
+  }
+  const settings = await loadSettings(env);
+  const origin = normalizeOrigin(settings["odoo.url"]);
+  if (!origin) return corsJsonBody({ detail: "Odoo belum terhubung." }, 503, "no-store");
+  const payload = {
+    colony,
+    project_id: projectId,
+    amount,
+    donor_name: donorName,
+    donor_email: String(body?.donor_email || "").trim(),
+    donor_phone: String(body?.donor_phone || "").trim(),
+    is_anonymous: Boolean(body?.is_anonymous),
+    message: String(body?.message || "").trim(),
+    transfer_ref: String(body?.transfer_ref || "").trim(),
+    proof: String(body?.proof || ""),
+    proof_name: String(body?.proof_name || "bukti-transfer").trim(),
+    proof_type: String(body?.proof_type || "").trim(),
+    external_ref: String(body?.external_ref || `web-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+  };
+  try {
+    const response = await fetchWithTimeout(`${origin}/v1/public/donations`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(payload)
+    }, 3e4);
+    let result = {};
+    try {
+      result = await response.json();
+    } catch {
+      result = {};
+    }
+    if (!response.ok) {
+      return corsJsonBody(
+        { detail: result.detail || result.title || "Donasi belum dapat dicatat." },
+        response.status >= 400 ? response.status : 422,
+        "no-store"
+      );
+    }
+    return corsJsonBody({ ok: true, donation: result.donation || result }, 201, "no-store");
+  } catch (error) {
+    return corsJsonBody({ detail: `Odoo tidak dapat dihubungi: ${error.message}` }, 502, "no-store");
+  }
 }
 async function handleWebsites(request, env, url) {
   const session = await currentSession(request, env);
@@ -3122,6 +3229,68 @@ async function handleSarangMembershipItem(request, env, id, action) {
   }
   const updated = await odooCall(env, settings, "sarang.membership", "read", [[Number(id)], ["id", "employee_id", "user_id", "department_id", "kind", "status", "role_code", "approval_mode", "valid_until", "decision_note"]]);
   return jsonBody({ record: Array.isArray(updated) ? updated[0] : updated });
+}
+async function handleSarangDonations(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem2(401, "unauthenticated", "Sesi berakhir. Masuk lagi.");
+  if (session.role !== "ratu" && session.role !== "admin") return problem2(403, "forbidden", "Hanya ratu/admin.");
+  const settings = await loadSettings(env);
+  const loginRes = await odooLogin(env, settings);
+  if (!loginRes.ok) return problem2(503, "odoo_unavailable", loginRes.message);
+  const myColony = await colonyCodeForSession(env, settings, session);
+  if (session.role === "ratu" && !myColony) return problem2(403, "forbidden", "Koloni ratu tidak ditemukan.");
+  const stateParam = String(url.searchParams.get("state") || "").trim();
+  const projectParam = String(url.searchParams.get("project_id") || "").trim();
+  const query = [];
+  if (stateParam) query.push(`state=${encodeURIComponent(stateParam)}`);
+  if (projectParam) query.push(`project_id=${encodeURIComponent(projectParam)}`);
+  const path = query.length ? `/v1/donations?${query.join("&")}` : "/v1/donations";
+  let result;
+  try {
+    result = await sarangApiCall(env, settings, path, "GET");
+  } catch (error) {
+    return problem2(error.status || 502, "sarang_api_error", String(error.message || error));
+  }
+  const items = Array.isArray(result?.items) ? result.items : Array.isArray(result) ? result : [];
+  const filtered = session.role === "ratu" && myColony ? items.filter((item) => String(item.colony || "").toUpperCase() === myColony) : items;
+  return jsonBody({ items: filtered, next_cursor: result?.next_cursor || null });
+}
+async function handleSarangDonationItem(request, env, id, action) {
+  const session = await currentSession(request, env);
+  if (!session) return problem2(401, "unauthenticated", "Sesi berakhir. Masuk lagi.");
+  if (session.role !== "ratu" && session.role !== "admin") return problem2(403, "forbidden", "Hanya ratu/admin.");
+  const settings = await loadSettings(env);
+  const loginRes = await odooLogin(env, settings);
+  if (!loginRes.ok) return problem2(503, "odoo_unavailable", loginRes.message);
+  const myColony = await colonyCodeForSession(env, settings, session);
+  if (session.role === "ratu" && !myColony) return problem2(403, "forbidden", "Koloni ratu tidak ditemukan.");
+  if (session.role === "ratu") {
+    let detail;
+    try {
+      detail = await sarangApiCall(env, settings, `/v1/donations/${encodeURIComponent(id)}`, "GET");
+    } catch (error) {
+      return problem2(error.status || 502, "sarang_api_error", String(error.message || error));
+    }
+    if (String(detail?.colony || "").toUpperCase() !== myColony) {
+      return problem2(403, "forbidden", "Donasi bukan dari koloni Anda.");
+    }
+  }
+  let body = null;
+  if (request.method !== "GET" && request.method !== "DELETE") {
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+  }
+  const method = action === "detail" ? "GET" : "POST";
+  const path = action === "detail" ? `/v1/donations/${encodeURIComponent(id)}` : `/v1/donations/${encodeURIComponent(id)}/${action}`;
+  try {
+    const result = await sarangApiCall(env, settings, path, method, body);
+    return jsonBody(result);
+  } catch (error) {
+    return problem2(error.status || 502, "sarang_api_error", String(error.message || error));
+  }
 }
 async function handleSarangProjectTemplates(request, env, url) {
   const session = await currentSession(request, env);
@@ -4001,6 +4170,14 @@ async function handleRequest(request, env, ctx) {
     const rest = url.pathname.slice("/api/public/websites/".length, -"/projects".length);
     return handlePublicWebsiteProjects(request, env, decodeURIComponent(rest));
   }
+  if (url.pathname.startsWith("/api/public/websites/") && url.pathname.endsWith("/donations")) {
+    if (request.method === "OPTIONS") return corsPreflight();
+    if (request.method === "POST") {
+      const rest = url.pathname.slice("/api/public/websites/".length, -"/donations".length);
+      return handlePublicDonation(request, env, decodeURIComponent(rest));
+    }
+    return corsJsonBody({ detail: "Metode tidak didukung." }, 405, "no-store");
+  }
   if (url.pathname.startsWith("/api/")) {
     try {
       await ensureSchema(env);
@@ -4096,6 +4273,16 @@ async function handleRequest(request, env, ctx) {
         const action = parts[1] || "";
         if (action === "approve" || action === "reject" || action === "block") {
           return handleSarangMembershipItem(request, env, id, action);
+        }
+      }
+      if (url.pathname === "/api/sarang/donations") return handleSarangDonations(request, env, url);
+      if (url.pathname.startsWith("/api/sarang/donations/")) {
+        const rest = decodeURIComponent(url.pathname.slice("/api/sarang/donations/".length));
+        const parts = rest.split("/");
+        const id = parts[0];
+        const action = parts[1] || "detail";
+        if (action === "detail" || action === "verify" || action === "reject" || action === "post" || action === "reverse") {
+          return handleSarangDonationItem(request, env, id, action);
         }
       }
       if (url.pathname.startsWith("/api/sarang/")) return handleSarangProxy(request, env, url);

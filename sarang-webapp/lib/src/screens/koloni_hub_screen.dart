@@ -7,6 +7,7 @@ import 'jejaring_menu_screen.dart';
 import 'koloni_menu_screen.dart';
 import 'membership_menu_screen.dart';
 import 'sarang_colony_screen.dart';
+import 'sarang_donations_screen.dart';
 
 /// Hub **Koloni**: info koloni Odoo, jejaring, membership, CCTV, kelola koloni.
 class KoloniHubScreen extends StatefulWidget {
@@ -64,6 +65,7 @@ class _KoloniHubScreenState extends State<KoloniHubScreen>
     'Info Koloni',
     'Jejaring',
     'Membership',
+    'Donasi',
     'CCTV',
     'Kelola',
   ];
@@ -120,6 +122,7 @@ class _KoloniHubScreenState extends State<KoloniHubScreen>
               const SarangColonyScreen(),
               JejaringMenuScreen(menu: _jejaringMenu),
               MembershipMenuScreen(menu: _membershipMenu),
+              const SarangDonationsScreen(),
               CCTVMenuScreen(menu: _cctvMenu),
               KoloniMenuScreen(menu: _koloniMenu),
             ],

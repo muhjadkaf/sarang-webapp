@@ -1,0 +1,47 @@
+# Gap Audit — Sarang Semut Odoo vs Sarang Webapp
+
+Tanggal audit: 2026-12-06.
+
+## Ringkasan
+
+- Odoo `sarang_api` sudah menyediakan endpoint untuk `workers/me`, `colony`, `resources`, `missions`, `events`, `theaters`, `qr`, `products`, `donations`, `project-templates`, dan `memberships` (via model langsung di Worker).
+- Worker sudah memiliki gateway `/api/sarang/*` plus handler khusus untuk `project-templates`, `memberships`, dan `donations`.
+- Flutter sudah memiliki layar dedicated untuk colony, resources, missions, events, theaters, QR, products, donations, dan membership.
+- Gap utama: beberapa endpoint masih read-only, `resources` belum punya CRUD, `events` hanya audit, `colony` read/update, `products` hanya baca, `memberships` dan `pustaka` belum punya mirror D1, dan modul legacy `sarang_semut_*` belum dipetakan ke `sarang_api`.
+
+## Gap per modul / fitur
+
+| Area | Status saat ini | Gap |
+|---|---|---|
+| `sarang_core` / colony | `GET/PUT /v1/colony` | Selesai: update koloni (nama, kode, status, host, analitik) via gateway dan Flutter. |
+| `sarang_core` / resource | `GET /v1/resources`; kini juga `POST/GET/PUT/DELETE` | Gap ditutup pada fase ini. |
+| `sarang_core` / membership | Worker direct model, Flutter approval UI | Belum ada mirror D1/outbox; update status hanya proxy langsung. |
+| `sarang_project` / missions | GET/POST/PUT/DELETE + transition/confirmation/evidence | Selesai: metadata misi dapat diubah dan misi dapat dibatalkan/arsipkan. |
+| `sarang_project` / templates | GET + create | Belum ada update template, RAB, task, milestone via API. |
+| `sarang_events` | GET audit event | Tidak ada create manual; event hanya emit dari model lain. |
+| `sarang_theater` | GET/POST/PUT/DELETE/live/session/ack/scenes | Selesai: metadata teater dapat diubah dan teater dapat diarsipkan. Sesi lanjut tetap gap. |
+| `sarang_donation` | GET + verify/reject/post/reverse + public form | Donasi manual dari client belum ada; saat ini create publik + manajemen. |
+| `sarang_products` | GET list/detail | Belum ada create/update produk dari client. |
+| `sarang_pustaka` | Worker `/api/pustaka/*` + Flutter ada | Modul Odoo `sarang_pustaka` tidak terpasang di DB ini; endpoint model akan error. |
+| `sarang_semut_*` legacy | Tidak dipetakan ke `sarang_api` | Modul lama (aktivitas, koleksi, presensi, mega catalog, product submission, setting) belum diintegrasikan; kemungkinan superseded oleh `sarang.*`. |
+| D1 mirror | Website, project_activity, pustaka collection keys | Domain Sarang (resource, mission, event, theater, donation, membership) belum punya mirror/outbox. |
+| Offline | Read cache untuk sebagian fitur | Write offline belum didukung untuk domain Sarang. |
+
+## Prioritas
+
+1. Resource CRUD — selesai pada fase ini.
+2. Colony management read/update — selesai pada fase ini.
+3. Mission metadata update + delete/archive — selesai pada fase ini.
+4. Theater management update/delete — selesai pada fase ini.
+5. Pustaka module installation/verification.
+6. Legacy `sarang_semut_*` audit/retirement decision.
+7. D1 mirror + outbox untuk domain Sarang.
+
+## Fase ini
+
+- Menambah endpoint Odoo resource `POST/GET/PUT/DELETE`.
+- Memperbarui screen Flutter `SarangResourcesScreen` agar dapat tambah, ubah, hapus sumber daya.
+- Menjaga gate peran ratu/admin di Odoo dan Worker (generic proxy meneruskan method/body).
+- Memperbarui response GET resource dengan `odoo_id`.
+PY
+echo done
