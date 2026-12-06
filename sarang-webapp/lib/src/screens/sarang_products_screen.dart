@@ -32,15 +32,26 @@ class _SarangProductsScreenState extends State<SarangProductsScreen> {
     setState(() { _busy = true; _error = null; });
     try {
       final q = _query.text.trim();
-      final uri = Uri.parse('${_api.baseUrl}/api/sarang/products?limit=200${q.isNotEmpty ? '&q=${Uri.encodeQueryComponent(q)}' : ''}');
-      final response = await http.get(uri);
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/sarang_products'));
       final body = jsonDecode(response.body);
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
       final list = body is Map ? (body['items'] ?? []) : (body is List ? body : []);
       setState(() {
-        _items = (list as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _items = (list as List).whereType<Map>().map((e) {
+          final m = Map<String, dynamic>.from(e);
+          final data = m['data'];
+          if (data is Map) {
+            final merged = Map<String, dynamic>.from(data);
+            merged['id'] = merged['id'] ?? m['id'];
+            merged['odoo_id'] = merged['odoo_id'] ?? m['odoo_id'];
+            merged['code'] = merged['code'] ?? merged['default_code'] ?? '';
+            merged['price'] = merged['price'] ?? merged['list_price'] ?? 0;
+            return merged;
+          }
+          return m;
+        }).toList();
       });
     } catch (e) {
       setState(() { _error = '$e'; });
@@ -97,6 +108,7 @@ class _SarangProductsScreenState extends State<SarangProductsScreen> {
         final body = jsonDecode(response.body);
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
+      await _api.sync();
       await _load();
     } catch (e) {
       setState(() { _error = '$e'; });

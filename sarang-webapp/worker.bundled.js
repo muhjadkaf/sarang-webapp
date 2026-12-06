@@ -1961,6 +1961,12 @@ async function syncNow(env) {
     if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
   }
   try {
+    await syncProductDomain(env, settings, report);
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+  try {
     await syncMembershipDomain(env, settings, report);
   } catch (error) {
     if (/session|access denied/i.test(String(error))) throw error;
@@ -4808,6 +4814,78 @@ async function syncMembershipDomain(env, settings, report) {
         approval_mode: r.approval_mode || "steward",
         valid_until: r.valid_until || "",
         decision_note: r.decision_note || "",
+        active: !!r.active,
+        updated_at: r.write_date
+      }, r.write_date, watermark);
+      if (String(r.write_date || "") > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+}
+async function syncProductDomain(env, settings, report) {
+  const watermarkKey = "sync.product_watermark";
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+  try {
+    const pending = await env.DB.prepare("SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 40").all();
+    for (const row of pending.results || []) {
+      if (row.collection !== "sarang_products") continue;
+      try {
+        if (row.op === "delete") {
+          if (row.odoo_id) await odooCall(env, settings, "product.product", "unlink", [[row.odoo_id]]);
+          await env.DB.prepare("DELETE FROM outbox WHERE id = ?").bind(row.id).run();
+          await env.DB.prepare("DELETE FROM records WHERE id = ? AND deleted = 1").bind(row.record_id).run();
+          report.pushed += 1;
+          continue;
+        }
+        const record = await env.DB.prepare("SELECT * FROM records WHERE id = ? AND deleted = 0").bind(row.record_id).first();
+        if (!record) {
+          await env.DB.prepare("DELETE FROM outbox WHERE id = ?").bind(row.id).run();
+          continue;
+        }
+        const data = recordData(record);
+        const payload = {
+          name: String(data.name || "Produk").trim(),
+          default_code: data.default_code ? String(data.default_code).trim() : false,
+          list_price: Number(data.list_price || 0),
+          active: data.active !== false
+        };
+        let odooId = row.odoo_id || record.odoo_id;
+        if (odooId) {
+          await odooCall(env, settings, "product.product", "write", [[odooId], payload]);
+        } else {
+          odooId = await odooCall(env, settings, "product.product", "create", [payload]);
+        }
+        await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND id <= ?").bind(record.id, row.id).run();
+        const newer = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE record_id = ?").bind(record.id).first();
+        const remaining = Number(newer?.total || 0);
+        await env.DB.prepare("UPDATE records SET odoo_id = ?, dirty = ? WHERE id = ?").bind(odooId, remaining > 0 ? 1 : 0, record.id).run();
+        report.pushed += 1;
+      } catch (error) {
+        const attempts = Number(row.attempts || 0) + 1;
+        const message2 = String(error).split("\n")[0];
+        await env.DB.prepare("UPDATE outbox SET attempts = ?, last_error = ?, status = CASE WHEN ? >= 6 THEN 'blocked' ELSE 'pending' END WHERE id = ?").bind(attempts, message2, attempts, row.id).run();
+        if (/session|access denied/i.test(message2)) throw error;
+      }
+    }
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ""))) report.message = report.message || String(error);
+  }
+  try {
+    const rows = await odooCall(env, settings, "product.product", "search_read", [[["write_date", ">", watermark]]], {
+      fields: ["id", "name", "default_code", "list_price", "active", "write_date"],
+      limit: 200,
+      order: "write_date asc"
+    });
+    for (const r of rows || []) {
+      await upsertOdooRecord(env, "sarang_products", r.id, {
+        name: r.name,
+        default_code: r.default_code || "",
+        list_price: r.list_price || 0,
         active: !!r.active,
         updated_at: r.write_date
       }, r.write_date, watermark);
