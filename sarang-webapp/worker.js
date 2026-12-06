@@ -1630,6 +1630,7 @@ async function handlePublicWebsiteProjects(request, env, domain) {
       funding_target: Number(data.funding_target || 0),
       funding_raised: Number(data.funding_raised || 0),
       rab,
+      milestones: Array.isArray(data.milestones) ? data.milestones : [],
       cover_image_url: data.cover_image_url || '',
       published_at: data.published_at || null,
     };
