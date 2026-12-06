@@ -32,13 +32,24 @@ class _SarangTheatersScreenState extends State<SarangTheatersScreen> {
   Future<void> _load() async {
     setState(() { _busy = true; _error = null; _detail = null; _scenes = const []; _selectedSlug = null; });
     try {
-      final response = await http.get(Uri.parse('${_api.baseUrl}/api/sarang/theaters'));
+      await _api.sync();
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/teater'));
       final body = jsonDecode(response.body);
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
       final list = body is Map ? (body['items'] ?? []) : (body is List ? body : []);
-      setState(() { _items = (list as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(); });
+      setState(() { _items = (list as List).whereType<Map>().map((e) {
+        final m = Map<String, dynamic>.from(e);
+        final data = m['data'];
+        if (data is Map) {
+          final merged = Map<String, dynamic>.from(data);
+          merged['slug'] = merged['slug'] ?? m['slug'];
+          merged['id'] = merged['id'] ?? m['id'];
+          return merged;
+        }
+        return m;
+      }).toList(); });
     } catch (e) {
       setState(() { _error = '$e'; });
     } finally {
