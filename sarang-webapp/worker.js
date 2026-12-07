@@ -458,6 +458,8 @@ async function sarangApiCall(env, settings, path, method = 'GET', body = null, e
     const err = new Error(`Sarang API ${method} ${path}: HTTP ${response.status}`);
     err.status = response.status;
     err.payload = payload;
+    const ra = response.headers.get('retry-after');
+    if (ra) err.retryAfter = ra;
     throw err;
   }
   return payload;
