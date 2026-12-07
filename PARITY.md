@@ -26,6 +26,10 @@ usulan modul Odoo, belum berupa kode.
 | `PUT /api/settings` | Implemented | URL/DB/user/password Odoo, auto-sync, tema; hanya admin. |
 | Auto-sync 45 detik | Implemented | Timer di `AppState`; best-effort. |
 | Mode luring | Implemented | Data tetap di D1 walau Odoo mati. |
+| Koloni-scoped record rules (A.1) | Implemented (Odoo) | ir.rule per koloni pada membership, resource, mission, confirmation, donation, project, event, outbox; admin permisif. |
+| Audit events (A.1) | Implemented | Odoo sarang.event append-only; Worker /api/audit read-only; D1 audit_events cache; UI riwayat audit. |
+| Financial trail (A.2) | Implemented (endpoint) | Odoo /v1/financial-trail/:project_id; Worker proxy; budget lines, missions, donation allocations, funding progress. |
+| Offline write + sync queue + conflict resolution (A.0) | Implemented | Write D1 + outbox (dirty=1); sync push/pull; optimistic concurrency (expected_version vs version) → 409 conflict; coalescing outbox per record; pull sync tidak menimpa data lokal dirty; snapshot remote tersimpan di sync_conflicts; endpoint GET/POST /api/conflicts (resolusi local/remote); UI Flutter SyncConflictsScreen. |
 | D1 schema/outbox/watermark | Implemented | `ensureSchema`, tabel `records`, `outbox`, `settings`, `sessions`. |
 | Role filtering menu | Implemented | `menusForRole`; admin melihat semua menu. |
 | 31 menu Namlah | Implemented | Katalog menu di `MENUS` + `COLLECTIONS`. |
@@ -101,7 +105,7 @@ usulan modul Odoo, belum berupa kode.
 | Item | Status | Catatan |
 | --- | --- | --- |
 | Freebuff Sites preview & production | Implemented | Produksi https://sarangku-webapp-860v6t.freebuff.site (published); healthz `db:true`. |
-| Custom domain `sarang.lokal.or.id` | N/A (manual) | Harus dikonfigurasi di panel Freebuff Sites/Cloudflare. |
+| Custom domain `sarang.lokal.or.id` | Implemented | Live via Cloudflare Worker `sarang-webapp-proxy` (proxy ke production Freebuff Sites); DNS TXT verifikasi ditambahkan. |
 | Demo mode mock-token | Implemented (gated) | Aktif hanya jika `DEMO_MODE=true` atau alternatifnya. |
 
 ## 6. Pustaka (Fase 2)
@@ -172,4 +176,13 @@ usulan modul Odoo, belum berupa kode.
 
 - Backend Odoo nyata belum terhubung (nama database Odoo wajib diisi di layar Akun).
 - Connector TikTok LIVE nyata belum aktif (simulasi digunakan).
-- Custom domain belum dikonfigurasi manual.
+- Custom domain `sarang.lokal.or.id` sudah live via Cloudflare Worker proxy.
+| Multi-koloni analytics (D.1) | Implemented (endpoint + UI) | Odoo `/v1/analytics`; Worker `/api/sarang/analytics`; Flutter `SarangAnalyticsScreen`. |
+
+| API contract hardening (D.2) | Implemented | Idempotency-Key wajib + problem+json; test sarang_d2. |
+
+| Data integrity + observability (D.3) | Implemented | `/v1/diagnostics`, repair, cleanup; tests sarang_d3. |
+
+| Testing harness + localization/a11y (D.4) | Implemented | sarang_d4 (3 tests) + Flutter 34 tests pass; a11y basic. |
+
+| Go-live | Implemented | Preview + production deployed and smoke-checked. |

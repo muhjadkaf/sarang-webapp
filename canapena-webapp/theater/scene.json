@@ -1,0 +1,128 @@
+{
+  "_note": "Definisi adegan teater. Menambah adegan = tambah entri di `scenes` (camera.wide wajib, camera.tall opsional; perilaku mewarisi `defaults`). world.js membaca berkas ini saat build (Vite), jadi tidak perlu mengubah kode renderer. Animasi: adegan boleh punya `timeline` { duration, loop: once|loop|pingpong, tracks } dan/atau `use` nama klip dari `clips`. Track = { id: 'hero'|'racks.filled'|'mixer'|nama objek|id editor, property: 'position'|'rotation.y'|'scale'|'visible'|'opacity'|'emissiveIntensity', keys: [{ t: detik, v: angka|angka[3], ease: linear|easeIn|easeOut|easeInOut|smooth|hold }] }. Editor teater (tombol Ekspor JSON) menghasilkan scene.json lengkap dengan timeline.",
+  "version": 1,
+  "clips": {},
+  "defaultScene": "boot",
+  "zoomBackScene": "result",
+  "defaults": {
+    "spin": 0.2,
+    "hero": true,
+    "contactShadow": true,
+    "racks": true,
+    "aromaBoard": true,
+    "queueBoard": true,
+    "monitor": false,
+    "coinBoard": false,
+    "quotePanel": false,
+    "candidates": false,
+    "mixer": false,
+    "injector": false,
+    "shaker": false,
+    "lab": false,
+    "bubbles": false,
+    "freezeHero": false,
+    "allowRackClick": true
+  },
+  "scenes": {
+    "boot": {
+      "camera": {
+        "wide": { "position": [0, 2.5, 7.6], "target": [0, 1.78, 0], "fov": 38 },
+        "tall": { "position": [0, 2.35, 9.2], "target": [0, 1.8, 0], "fov": 42 }
+      },
+      "coinBoard": true
+    },
+    "scan": {
+      "camera": {
+        "wide": { "position": [0, 2.08, 6.1], "target": [0, 1.7, 0], "fov": 38 },
+        "tall": { "position": [0, 2.2, 7.6], "target": [0, 1.72, 0], "fov": 42 }
+      },
+      "candidates": true,
+      "coinBoard": true,
+      "monitor": true
+    },
+    "mix": {
+      "camera": {
+        "wide": { "position": [0.15, 2.3, 4.5], "target": [0, 1.95, 0], "fov": 36 },
+        "tall": { "position": [0.08, 2.45, 5.6], "target": [0, 1.98, 0], "fov": 40 }
+      },
+      "mixer": true,
+      "fill": 1,
+      "spin": 0.55
+    },
+    "inject": {
+      "camera": {
+        "wide": { "position": [0.35, 2.62, 3.5], "target": [0, 2.05, 0], "fov": 35 },
+        "tall": { "position": [0.22, 2.78, 4.7], "target": [0, 2.08, 0], "fov": 41 }
+      },
+      "injector": true
+    },
+    "shake": {
+      "camera": {
+        "wide": { "position": [0, 2.2, 3.9], "target": [0, 1.75, 0], "fov": 37 },
+        "tall": { "position": [0, 2.42, 5.3], "target": [0, 1.78, 0], "fov": 42 }
+      },
+      "shaker": true
+    },
+    "process": {
+      "camera": {
+        "wide": { "position": [0.16, 2.62, 4.9], "target": [0, 2.06, 0], "fov": 39 },
+        "tall": { "position": [0.12, 2.82, 6.1], "target": [0, 2.14, 0], "fov": 43 }
+      },
+      "lab": true,
+      "queueBoard": false
+    },
+    "analyze": {
+      "camera": {
+        "wide": { "position": [2.4, 2.18, 4.6], "target": [0.3, 1.85, 0], "fov": 37 },
+        "tall": { "position": [1.1, 2.3, 5.8], "target": [0, 1.86, 0], "fov": 40 }
+      },
+      "monitor": true
+    },
+    "result": {
+      "camera": {
+        "wide": { "position": [0.9, 2.13, 5.9], "target": [0.5, 1.85, 0], "fov": 38 },
+        "tall": { "position": [0.45, 2.3, 7.2], "target": [0.1, 1.86, 0], "fov": 42 }
+      },
+      "quotePanel": true,
+      "queueBoard": false,
+      "monitor": true,
+      "allowRackClick": false
+    },
+    "premium": {
+      "camera": {
+        "wide": { "position": [0.2, 2.08, 4.9], "target": [0.2, 1.88, 0], "fov": 36 },
+        "tall": { "position": [0.15, 2.25, 6.2], "target": [0, 1.9, 0], "fov": 40 }
+      },
+      "quotePanel": true,
+      "mixer": true,
+      "fill": 1,
+      "queueBoard": false,
+      "monitor": true,
+      "allowRackClick": false,
+      "spin": 0.4,
+      "autoNext": { "scene": "result", "after": 3.5 }
+    },
+    "bottle": {
+      "camera": {
+        "wide": { "position": [0, 1.98, 2.7], "target": [0, 1.72, 0], "fov": 33 },
+        "tall": { "position": [0, 2.0, 2.55], "target": [0, 1.74, 0], "fov": 36 }
+      },
+      "freezeHero": true,
+      "racks": false,
+      "bubbles": true,
+      "queueBoard": false,
+      "allowRackClick": false,
+      "spin": 0
+    },
+    "racks": {
+      "camera": {
+        "wide": { "position": [0, 2.15, 8.6], "target": [0, 2.05, -2.78], "fov": 38 },
+        "tall": { "position": [0, 2.25, 7.0], "target": [0, 2.25, -2.78], "fov": 42 }
+      },
+      "hero": false,
+      "contactShadow": false,
+      "aromaBoard": false,
+      "queueBoard": false
+    }
+  }
+}

@@ -20,12 +20,19 @@ Tanggal audit: 2026-12-06.
 | `sarang_project` / templates | GET + create | Belum ada update template, RAB, task, milestone via API. |
 | `sarang_events` | GET + POST (manual) audit event | Selesai: event manual dapat dibuat dari client via gateway dengan gate steward/admin dan validasi tipe event. |
 | `sarang_theater` | GET/POST/PUT/DELETE/live/session/ack/scenes | Selesai: metadata teater dapat diubah dan teater dapat diarsipkan. Sesi lanjut tetap gap. |
-| `sarang_donation` | GET + POST (manual) + verify/reject/post/reverse + public form | Selesai: donasi manual dapat dibuat dari client via gateway (draft, submit opsional), dengan alokasi proyek dan gate ratu/admin. |
+| `sarang_donation` | GET + POST (manual) + verify/reject/post/reverse + public form + summary/reconcile | Selesai: donasi manual dapat dibuat dari client via gateway (draft, submit opsional), dengan alokasi proyek dan gate ratu/admin. Summary/reconcile kini memakai data authoritative Odoo (donasi verified/posted + jurnal posted + funding_raised dari analytic account). |
 | `sarang_products` | GET list/detail + POST/PUT | Selesai: produk dapat dibuat dan diubah dari client via gateway dengan gate steward/admin. |
 | `sarang_pustaka` | Worker `/api/pustaka/*` + Flutter ada | Modul Odoo `sarang_pustaka` tidak terpasang di DB ini; endpoint model akan error. |
 | `sarang_semut_*` legacy | Audit selesai | Diputuskan superseded oleh `sarang.*`; tidak diintegrasikan ke sarang_api; modul legacy tetap read-only/retired. |
-| D1 mirror | Website, project_activity, pustaka, sarang_resource (pilot pull) | Pilot: resource pull mirror selesai; outbox push dan domain lain menyusul. |
-| Offline | Read cache untuk sebagian fitur | Write offline belum didukung untuk domain Sarang. |
+| D1 mirror | Website, project_activity, pustaka, sarang_resource (pilot pull), sync_conflicts | Pilot: resource pull mirror selesai; outbox push dan domain lain menyusul; conflict snapshot tersimpan di sync_conflicts. |
+| Offline | Read cache + transactional write + conflict resolution (A.0) | Write offline didukung generik via records/outbox; konflik optimistik (expected_version vs version) menghasilkan 409; endpoint /api/conflicts (GET/POST) untuk resolusi local/remote; UI Flutter SyncConflictsScreen tersedia. Domain Sarang khusus masih read-only proxy. |
+
+## A.1 â€” Koloni-scoped security & audit (2026-12-06)
+
+- A.2: endpoint financial-trail per project ditambahkan di Odoo (`/v1/financial-trail/:project_id`) dan diproxy Worker (`/api/sarang/financial-trail/:project_id`); funding progress dari jurnal.
+- Odoo: record rules per koloni ditambahkan untuk `sarang.membership`, `sarang.resource`, `sarang.mission`, `sarang.confirmation`, `sarang.donation`, `project.project` (sarang_department_id), `sarang.event`, `sarang.outbox`; admin mendapat rule permisif. Helper `res.users.sarang_department_ids()` ditambahkan.
+- Worker: sesi wajib pada `/api/sarang/*` dan `/api/conflicts`; endpoint `/api/audit` (read-only) ditambahkan; tabel D1 `audit_events` (cache) ditambahkan.
+- Audit events: append-only `sarang.event` sudah mencakup donasi dan misi; money movement (submit/verify/reject/post/reverse/cancel) dan transisi misi sudah memanggil `_emit`.
 
 ## Prioritas
 
@@ -34,8 +41,8 @@ Tanggal audit: 2026-12-06.
 3. Mission metadata update + delete/archive â€” selesai pada fase ini.
 4. Theater management update/delete â€” selesai pada fase ini.
 5. Pustaka module installation/verification.
-6. Legacy `sarang_semut_*` audit/retirement decision — selesai: superseded by `sarang.*`, tidak diintegrasikan.
-7. D1 mirror + outbox untuk domain Sarang — pilot resource pull selesai; push/outbox dan domain lain menyusul.
+6. Legacy `sarang_semut_*` audit/retirement decision ï¿½ selesai: superseded by `sarang.*`, tidak diintegrasikan.
+7. D1 mirror + outbox untuk domain Sarang ï¿½ pilot resource pull selesai; push/outbox dan domain lain menyusul.
 
 ## Fase ini
 
@@ -45,3 +52,29 @@ Tanggal audit: 2026-12-06.
 - Memperbarui response GET resource dengan `odoo_id`.
 PY
 echo done
+## D.1 (2026-12-06)
+- Odoo endpoint `/v1/analytics` added: cash flow, burn rate, funding progress, mission completion, budget variance per colony + aggregate + reconciliation.
+- Worker proxy `/api/sarang/analytics` via generic proxy.
+- Flutter `SarangAnalyticsScreen` added and wired to Koloni hub tab "Analitik".
+
+## D.2 (2026-12-06)
+- Idempotency-Key wajib pada mutasi /v1 (wrapper sarang_route) + replay/conflict handling.
+- Worker auto-generates/forwards Idempotency-Key untuk semua mutasi.
+- Flutter LocalApi mengirim Idempotency-Key untuk non-GET.
+- Test sarang_d2 (1 test, 0 failed, 0 errors).
+
+## D.3 (2026-12-06)
+- Odoo `/v1/diagnostics` (health, reconciliation, duplicates, mission states, observability) + `/v1/diagnostics/repair` (cleanup idempotency/rate-limit).
+- Worker proxy via generic `/api/sarang/diagnostics` + `/api/sarang/diagnostics/repair`.
+- Flutter LocalApi methods `sarangDiagnostics`/`sarangDiagnosticsRepair`.
+- Tests sarang_d3 (2 tests, 0 failed, 0 errors).
+
+## D.4 (2026-12-06)
+- Tests: donation posting, budget mission creation, role restriction (sarang_d4: 3 tests, 0 failed, 0 errors).
+- Offline sync conflict already covered by Flutter two_device_conflict_test (34 tests pass).
+- a11y: existing tooltips/labels retained; no new errors.
+
+## Go-live (2026-12-06)
+- Preview deployed: https://sarang-semut-webapp-p35x0b-preview.freebuff.site (healthz ok, login ok, Odoo connected).
+- Production deployed: https://sarang-semut-webapp-p35x0b.freebuff.site (published=true, healthz ok, login ok, /api/state ok).
+- Custom domain `sarang.lokal.or.id` live via Cloudflare Worker `sarang-webapp-proxy` (proxy ke production Freebuff Sites); DNS TXT verifikasi ditambahkan.
