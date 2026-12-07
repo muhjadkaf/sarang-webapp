@@ -19,7 +19,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _db = TextEditingController();
   final TextEditingController _user = TextEditingController();
   final TextEditingController _password = TextEditingController();
-  bool _autoSync = true;
+  bool _autoSync = false;
   bool _obscure = true;
   bool _seeded = false;
   AppTheme? _selectedTheme;

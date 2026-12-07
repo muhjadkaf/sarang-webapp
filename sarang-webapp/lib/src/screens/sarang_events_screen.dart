@@ -31,14 +31,24 @@ class _SarangEventsScreenState extends State<SarangEventsScreen> {
     if (reset) _after = 0;
     setState(() { _busy = true; _error = null; });
     try {
-      final uri = Uri.parse('${_api.baseUrl}/api/sarang/events?after=$_after&limit=100');
-      final response = await http.get(uri);
+      await _api.sync();
+      final response = await http.get(Uri.parse('${_api.baseUrl}/api/records/sarang_event'));
       final body = jsonDecode(response.body);
       if (response.statusCode >= 400) {
         throw Exception(body is Map ? (body['detail'] ?? body['title'] ?? response.body) : response.body);
       }
       final list = body is Map ? (body['items'] ?? []) : (body is List ? body : []);
-      final newItems = (list as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      final newItems = (list as List).whereType<Map>().map((e) {
+        final m = Map<String, dynamic>.from(e);
+        final d = m['data'];
+        if (d is Map) {
+          final merged = Map<String, dynamic>.from(d);
+          merged['id'] = merged['id'] ?? m['id'] ?? m['odoo_id'];
+          merged['odoo_id'] = merged['odoo_id'] ?? m['odoo_id'];
+          return merged;
+        }
+        return m;
+      }).toList();
       setState(() {
         if (reset) {
           _items = newItems;

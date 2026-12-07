@@ -6,6 +6,7 @@ import 'cctv_menu_screen.dart';
 import 'jejaring_menu_screen.dart';
 import 'koloni_menu_screen.dart';
 import 'membership_menu_screen.dart';
+import 'sarang_analytics_screen.dart';
 import 'sarang_colony_screen.dart';
 import 'sarang_donations_screen.dart';
 
@@ -66,6 +67,7 @@ class _KoloniHubScreenState extends State<KoloniHubScreen>
     'Jejaring',
     'Membership',
     'Donasi',
+    'Analitik',
     'CCTV',
     'Kelola',
   ];
@@ -123,6 +125,7 @@ class _KoloniHubScreenState extends State<KoloniHubScreen>
               JejaringMenuScreen(menu: _jejaringMenu),
               MembershipMenuScreen(menu: _membershipMenu),
               const SarangDonationsScreen(),
+              const SarangAnalyticsScreen(),
               CCTVMenuScreen(menu: _cctvMenu),
               KoloniMenuScreen(menu: _koloniMenu),
             ],

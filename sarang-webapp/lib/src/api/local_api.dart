@@ -51,11 +51,15 @@ class LocalApi {
     String? id,
     required String collection,
     required Map<String, dynamic> data,
+    int? expectedVersion,
+    String? mutationId,
   }) async {
     final body = await _send('POST', '/api/records', payload: {
       'collection': collection,
       if (id != null && id.isNotEmpty) 'id': id,
       'data': data,
+      if (expectedVersion != null) 'expected_version': expectedVersion,
+      if (mutationId != null && mutationId.isNotEmpty) 'mutation_id': mutationId,
     });
     return LocalRecord.fromJson(Map<String, dynamic>.from(body['record'] as Map? ?? const {}));
   }
@@ -65,6 +69,30 @@ class LocalApi {
   }
 
   Future<SyncReport> sync() async => SyncReport.fromJson(await _send('POST', '/api/sync'));
+
+  Future<List<Map<String, dynamic>>> audit() async {
+    final body = await _send('GET', '/api/audit');
+    final raw = body['items'] ?? body['result'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<List<SyncConflict>> conflicts() async {
+    final body = await _send('GET', '/api/conflicts');
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((item) => SyncConflict.fromJson(Map<String, dynamic>.from(item)))
+        .toList();
+  }
+
+  Future<void> resolveConflict(String id, String resolution) async {
+    await _send('POST', '/api/conflicts', payload: {
+      'id': id,
+      'resolution': resolution,
+    });
+  }
 
   Future<SettingsResult> saveSettings({
     required String odooUrl,
@@ -295,6 +323,28 @@ class LocalApi {
     return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
+  Future<List<Map<String, dynamic>>> sarangDonationSummary() async {
+    final body = await _send('GET', '/api/sarang/donations/summary');
+    final raw = body['items'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<Map<String, dynamic>> sarangDonationReconcile() async {
+    final body = await _send('POST', '/api/sarang/donations/reconcile');
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> sarangDiagnostics() async {
+    final body = await _send('GET', '/api/sarang/diagnostics');
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
+  Future<Map<String, dynamic>> sarangDiagnosticsRepair() async {
+    final body = await _send('POST', '/api/sarang/diagnostics/repair');
+    return Map<String, dynamic>.from(body as Map? ?? const {});
+  }
+
   Future<Map<String, dynamic>> createSarangDonation({
     required String donorName,
     required List<Map<String, dynamic>> allocations,
@@ -421,6 +471,7 @@ class LocalApi {
     final headers = <String, String>{
       'accept': 'application/json',
       if (payload != null) 'content-type': 'application/json',
+      if (method != 'GET') 'Idempotency-Key': 'sarang-${DateTime.now().microsecondsSinceEpoch}',
       if (authenticated) ..._authHeader(),
     };
 

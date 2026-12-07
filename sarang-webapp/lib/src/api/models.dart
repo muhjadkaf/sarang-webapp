@@ -85,6 +85,9 @@ class LocalRecord {
     required this.data,
     required this.updatedAt,
     required this.dirty,
+    this.version = 1,
+    this.conflictState = 'none',
+    this.conflictId,
   });
 
   final String id;
@@ -93,6 +96,9 @@ class LocalRecord {
   final Map<String, dynamic> data;
   final DateTime? updatedAt;
   final bool dirty;
+  final int version;
+  final String conflictState;
+  final String? conflictId;
 
   factory LocalRecord.fromJson(Map<String, dynamic> json) {
     final raw = json['data'];
@@ -105,6 +111,9 @@ class LocalRecord {
         (json['updated_at'] as num?)?.toInt() ?? 0,
       ),
       dirty: json['dirty'] == true,
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      conflictState: '${json['conflict_state'] ?? 'none'}',
+      conflictId: json['conflict_id'] == null ? null : '${json['conflict_id']}',
     );
   }
 
@@ -240,6 +249,7 @@ class SyncReport {
     required this.pushed,
     required this.pulled,
     required this.pending,
+    this.conflicts = 0,
   });
 
   final bool ok;
@@ -248,6 +258,7 @@ class SyncReport {
   final int pushed;
   final int pulled;
   final int pending;
+  final int conflicts;
 
   factory SyncReport.fromJson(Map<String, dynamic> json) => SyncReport(
         ok: json['ok'] == true,
@@ -256,6 +267,7 @@ class SyncReport {
         pushed: (json['pushed'] as num?)?.toInt() ?? 0,
         pulled: (json['pulled'] as num?)?.toInt() ?? 0,
         pending: (json['pending'] as num?)?.toInt() ?? 0,
+        conflicts: (json['conflicts'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -284,6 +296,37 @@ double? recordNumber(Map<String, dynamic> data, String key) {
   if (value is num) return value.toDouble();
   if (value is String) return double.tryParse(value.replaceAll(',', '.'));
   return null;
+}
+
+class SyncConflict {
+  const SyncConflict({
+    required this.id,
+    required this.recordId,
+    required this.collection,
+    required this.local,
+    required this.remote,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String recordId;
+  final String collection;
+  final Map<String, dynamic> local;
+  final Map<String, dynamic> remote;
+  final int createdAt;
+
+  factory SyncConflict.fromJson(Map<String, dynamic> json) => SyncConflict(
+        id: '${json['id'] ?? ''}',
+        recordId: '${json['record_id'] ?? ''}',
+        collection: '${json['collection'] ?? ''}',
+        local: json['local'] is Map
+            ? Map<String, dynamic>.from(json['local'] as Map)
+            : <String, dynamic>{},
+        remote: json['remote'] is Map
+            ? Map<String, dynamic>.from(json['remote'] as Map)
+            : <String, dynamic>{},
+        createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
+      );
 }
 
 String recordAmountLabel(Map<String, dynamic> data) {

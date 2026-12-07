@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'sarang_template_editor_screen.dart';
 
 import '../api/models.dart';
 import '../app.dart';
@@ -219,6 +220,9 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
             'funding_target': (template['rab_total'] as num?) ?? 0,
             'funding_raised': 0,
             'rab_json': jsonEncode(template['rab_lines'] ?? const []),
+            'tasks': template['tasks'] ?? const [],
+            'milestones': template['milestones'] ?? const [],
+            'missions': template['tasks'] ?? const [],
             'status': 'draft',
             'is_published': false,
           });
@@ -235,42 +239,10 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   Future<void> _editTemplate(Map<String, dynamic> template) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final api = AppScope.of(context).api;
-    final nameCtrl = TextEditingController(text: '${template['name'] ?? ''}');
-    final descCtrl = TextEditingController(text: '${template['description'] ?? ''}');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dctx) => AlertDialog(
-        title: const Text('Ubah template project'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama template')),
-            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Deskripsi')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dctx, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(dctx, true), child: const Text('Simpan')),
-        ],
-      ),
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => SarangTemplateEditorScreen(template: template)),
     );
-    if (ok != true) {
-      nameCtrl.dispose();
-      descCtrl.dispose();
-      return;
-    }
-    try {
-      await api.updateProjectTemplate('${template['id']}', name: nameCtrl.text.trim(), description: descCtrl.text.trim());
-      messenger.showSnackBar(const SnackBar(content: Text('Template diperbarui.')));
-      await _load();
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Gagal memperbarui template: $e')));
-    } finally {
-      nameCtrl.dispose();
-      descCtrl.dispose();
-    }
+    if (changed == true) await _load();
   }
 
   Future<void> _move(LocalRecord record, String status) async {

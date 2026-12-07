@@ -18,6 +18,7 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
   bool _busy = false;
   String? _error;
   List<Map<String, dynamic>> _items = const [];
+  List<Map<String, dynamic>> _summary = const [];
   String _state = 'submitted';
 
   @override
@@ -46,6 +47,10 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
         return m;
       }).where((e) => _state == 'all' || '${e['state']}' == _state).toList();
       setState(() { _items = items; });
+      try {
+        final summary = await _api.sarangDonationSummary();
+        if (mounted) setState(() { _summary = summary; });
+      } catch (_) {}
     } catch (e) {
       setState(() { _error = '$e'; });
     } finally {
@@ -74,6 +79,23 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
   String _money(dynamic value) {
     final n = (value is num) ? value : num.tryParse('$value') ?? 0;
     return 'Rp ${n.toStringAsFixed(0)}';
+  }
+
+  Future<void> _reconcile() async {
+    setState(() { _busy = true; _error = null; });
+    try {
+      final result = await _api.sarangDonationReconcile();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Rekonsiliasi selesai: ${result['updated'] ?? 0} proyek, ${result['verified_move_count'] ?? 0} jurnal posted diverifikasi.'),
+        ));
+      }
+    } catch (e) {
+      setState(() { _error = '$e'; });
+    } finally {
+      setState(() { _busy = false; });
+    }
   }
 
   Future<void> _createManual() async {
@@ -124,6 +146,7 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
               Expanded(child: Text('Donasi Koloni (Odoo)', style: Theme.of(context).textTheme.titleMedium)),
               IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh)),
               IconButton(onPressed: _busy ? null : _createManual, icon: const Icon(Icons.add)),
+              IconButton(onPressed: _busy ? null : _reconcile, icon: const Icon(Icons.sync)),
             ],
           ),
         ),
@@ -147,6 +170,14 @@ class _SarangDonationsScreenState extends State<SarangDonationsScreen> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(_error!, style: const TextStyle(color: Colors.red)),
+          ),
+        if (_summary.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Wrap(
+              spacing: 8,
+              children: _summary.map((s) => Chip(label: Text('${s['project_name'] ?? s['project_id']}: ${_money(s['total'])}'))).toList(),
+            ),
           ),
         Expanded(
           child: _busy && _items.isEmpty

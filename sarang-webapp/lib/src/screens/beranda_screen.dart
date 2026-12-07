@@ -23,6 +23,7 @@ import 'authenticator_menu_screen.dart';
 
 import 'collection_screen.dart';
 
+import 'komunitas_hub_screen.dart';
 import 'komunitas_menu_screen.dart';
 
 
@@ -182,7 +183,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       'theater_editor' => const TeaterHubScreen(initialTab: 1),
       'validasi' => const NiagaHubScreen(initialTab: 3),
       'misi' => const MisiHubScreen(initialTab: 0),
-      'komunitas' => KomunitasMenuScreen(menu: menu),
+      'komunitas' => const KomunitasHubScreen(initialTab: 0),
       'pustaka_library' => const PustakaHubScreen(initialTab: 2),
       'pustaka_member' => const PustakaHubScreen(initialTab: 3),
       'pustaka_reservation' => const PustakaHubScreen(initialTab: 4),

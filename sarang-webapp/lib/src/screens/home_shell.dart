@@ -9,6 +9,8 @@ import 'panduan_screen.dart';
 import 'cashier_screen.dart';
 import 'map_screen.dart';
 import 'settings_screen.dart';
+import 'audit_screen.dart';
+import 'sync_conflicts_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -136,6 +138,20 @@ class _HomeShellState extends State<HomeShell> {
                 icon: state.syncing
                     ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : Icon(connected ? Icons.sync : Icons.sync_problem),
+              ),
+              IconButton(
+                tooltip: 'Konflik sinkronisasi',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const SyncConflictsScreen()),
+                ),
+                icon: const Icon(Icons.warning_amber_outlined),
+              ),
+              IconButton(
+                tooltip: 'Riwayat audit',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const AuditScreen()),
+                ),
+                icon: const Icon(Icons.history),
               ),
               IconButton(
                 tooltip: 'Panduan & bantuan',

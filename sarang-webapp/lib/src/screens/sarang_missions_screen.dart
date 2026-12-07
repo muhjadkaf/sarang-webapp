@@ -19,6 +19,8 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
   bool _busy = false;
   String? _error;
   List<Map<String, dynamic>> _items = const [];
+  int? _myEmployeeId;
+  bool _onlyMine = false;
 
   @override
   void dispose() {
@@ -48,6 +50,21 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
           return m;
         }).toList();
       });
+      // Tentukan employee id pengguna saat ini dari cache membership.
+      try {
+        final memResp = await http.get(Uri.parse('${_api.baseUrl}/api/records/membership'));
+        if (memResp.statusCode < 400) {
+          final memBody = jsonDecode(memResp.body);
+          final memList = memBody is Map ? (memBody['items'] ?? []) : (memBody is List ? memBody : []);
+          for (final e in (memList as List).whereType<Map>()) {
+            final m = Map<String, dynamic>.from(e);
+            final data = m['data'] is Map ? Map<String, dynamic>.from(m['data']) : m;
+            final eid = data['employee_id'];
+            if (eid is int) { _myEmployeeId = eid; break; }
+            if (eid is num) { _myEmployeeId = eid.toInt(); break; }
+          }
+        }
+      } catch (_) {}
     } catch (e) {
       setState(() { _error = '$e'; });
     } finally {
@@ -119,7 +136,7 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButtonFormField<String>(
-              value: result,
+              initialValue: result,
               items: const [
                 DropdownMenuItem(value: 'confirmed', child: Text('Disetujui')),
                 DropdownMenuItem(value: 'disputed', child: Text('Disengketakan')),
@@ -280,6 +297,11 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
     }
   }
 
+  List<Map<String, dynamic>> _filteredItems() {
+    if (!_onlyMine || _myEmployeeId == null) return _items;
+    return _items.where((m) => m['assigned_to_id'] == _myEmployeeId).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -301,23 +323,36 @@ class _SarangMissionsScreenState extends State<SarangMissionsScreen> {
             ),
           ),
           const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                const Text('Hanya misi saya'),
+                const SizedBox(width: 8),
+                Switch(
+                  value: _onlyMine,
+                  onChanged: (v) => setState(() => _onlyMine = v),
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: _busy && _items.isEmpty
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
                     ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(_error!, textAlign: TextAlign.center)))
-                    : _items.isEmpty
+                    : _filteredItems().isEmpty
                         ? const Center(child: Text('Belum ada misi.'))
                         : ListView.separated(
                             padding: const EdgeInsets.all(16),
-                            itemCount: _items.length,
+                            itemCount: _filteredItems().length,
                             separatorBuilder: (_, _) => const SizedBox(height: 8),
                             itemBuilder: (context, index) {
-                              final item = _items[index];
+                              final item = _filteredItems()[index];
                               return Card(
                                 child: ListTile(
                                   title: Text('${item['title'] ?? item['id'] ?? '-'}'),
-                                  subtitle: Text('${item['template'] ?? ''} · ${item['state'] ?? ''}'),
+                                  subtitle: Text('${item['template_name'] ?? item['template'] ?? ''} · ${item['assigned_to_name'] ?? ''} · ${item['state'] ?? ''}'),
                                   trailing: PopupMenuButton<String>(
                                     onSelected: (v) {
                                       if (v == 'edit') {

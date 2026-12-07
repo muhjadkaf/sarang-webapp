@@ -15,7 +15,11 @@ class WebsiteScreen extends StatefulWidget {
 }
 
 class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProviderStateMixin {
-  final LocalApi _api = LocalApi();
+  /// Klien bersama dari [AppState] supaya permintaan `/api/website/*` ikut
+  /// membawa token sesi; klien lokal tanpa token selalu dijawab 401.
+  LocalApi? _apiRef;
+  LocalApi get _api => _apiRef ??= AppScope.of(context).api;
+  bool _started = false;
   late final TabController _tabs = TabController(length: 4, vsync: this);
 
   bool _loading = true;
@@ -30,19 +34,35 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
-    _loadWebsites();
     _tabs.addListener(() => setState(() {}));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _apiRef = AppScope.of(context).api;
+    if (_started) return;
+    _started = true;
+    _loadWebsites();
   }
 
   @override
   void dispose() {
     _tabs.dispose();
-    _api.close();
     super.dispose();
   }
 
   bool get _isAdmin => (AppScope.of(context).user?.role ?? '') == 'admin';
   bool get _canWrite => const {'ratu', 'admin'}.contains(AppScope.of(context).user?.role ?? '');
+
+  LocalRecord? get _selectedWebsite {
+    final id = _selectedWebsiteId;
+    if (id == null) return null;
+    for (final site in _websites) {
+      if (site.id == id) return site;
+    }
+    return null;
+  }
 
   Future<void> _loadWebsites() async {
     setState(() { _loading = true; _error = null; });
@@ -604,6 +624,24 @@ class _WebsiteScreenState extends State<WebsiteScreen> with SingleTickerProvider
                   ),
                 const Spacer(),
                 Text(user == null ? '' : roleLabel(user.role), style: const TextStyle(fontSize: 11)),
+              ],
+            ),
+          ),
+        if (_selectedWebsite != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            child: Row(
+              children: [
+                Icon(Icons.public, size: 14, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Koloni ${_selectedWebsite!.data['colony_code'] ?? '-'} · '
+                    '${_selectedWebsite!.data['public_url'] ?? _selectedWebsite!.data['domain'] ?? ''}',
+                    style: const TextStyle(fontSize: 11),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),

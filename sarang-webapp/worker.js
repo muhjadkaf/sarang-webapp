@@ -48,7 +48,7 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'produk', 'web_page', 'blog_post', 'web_gallery', 'project_activity', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote', 'sarang_resource', 'sarang_membership']);
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'peta', 'peta_trip', 'produk', 'web_page', 'blog_post', 'web_gallery', 'project_activity', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote', 'sarang_resource', 'sarang_membership', 'sarang_event', 'komunitas_lokasi', 'komunitas_rumah']);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
@@ -79,6 +79,8 @@ const COLLECTION_ROLES = {
   wa_log: { read: ['ratu'], write: ['ratu'] },
   authenticator: { read: ['ratu'], write: ['ratu'] },
   jejaring: { read: ['ratu'], write: ['ratu'] },
+  komunitas_lokasi: { read: null, write: null },
+  komunitas_rumah: { read: null, write: null },
   koloni: { read: [], write: [] },
   qr: { read: [], write: [] },
   theater_editor: { read: [], write: [] },
@@ -222,7 +224,11 @@ const SCHEMA = [
      created_at INTEGER NOT NULL,
      updated_at INTEGER NOT NULL,
      dirty INTEGER NOT NULL DEFAULT 1,
-     deleted INTEGER NOT NULL DEFAULT 0
+     deleted INTEGER NOT NULL DEFAULT 0,
+     version INTEGER NOT NULL DEFAULT 1,
+     base_version INTEGER,
+     conflict_state TEXT NOT NULL DEFAULT 'none',
+     conflict_id TEXT
    )`,
   `CREATE INDEX IF NOT EXISTS records_collection_idx ON records (collection, deleted, updated_at)`,
   `CREATE TABLE IF NOT EXISTS outbox (
@@ -234,7 +240,21 @@ const SCHEMA = [
      status TEXT NOT NULL DEFAULT 'pending',
      attempts INTEGER NOT NULL DEFAULT 0,
      last_error TEXT,
-     created_at INTEGER NOT NULL
+     created_at INTEGER NOT NULL,
+     mutation_id TEXT,
+     base_version INTEGER
+   )`,
+  `CREATE TABLE IF NOT EXISTS sync_conflicts (
+     id TEXT PRIMARY KEY,
+     record_id TEXT NOT NULL,
+     collection TEXT NOT NULL,
+     local_data TEXT NOT NULL,
+     remote_data TEXT NOT NULL,
+     remote_odoo_id INTEGER,
+     status TEXT NOT NULL DEFAULT 'open',
+     resolution TEXT,
+     created_at INTEGER NOT NULL,
+     resolved_at INTEGER
    )`,
   `CREATE INDEX IF NOT EXISTS outbox_status_idx ON outbox (status, id)`,
   `CREATE TABLE IF NOT EXISTS theater_commands (
@@ -314,7 +334,7 @@ async function ensureSchema(env) {
     'odoo.connected': '0',
     'odoo.uid': '',
     'auth.role': 'semut',
-    'sync.auto': '1',
+    'sync.auto': '0',
     'sync.last_at': '0',
     'sync.last_status': 'belum',
     'sync.last_message': 'Belum pernah sinkron.',
@@ -336,7 +356,48 @@ async function ensureSchema(env) {
       env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('auth.hash', ?)").bind(hash),
     ]);
   }
+  // Migrasi kolom tambahan untuk offline-first / konflik (database lama).
+  await ensureColumn(env, 'records', 'version', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn(env, 'records', 'base_version', 'INTEGER');
+  await ensureColumn(env, 'records', 'conflict_state', "TEXT NOT NULL DEFAULT 'none'");
+  await ensureColumn(env, 'records', 'conflict_id', 'TEXT');
+  await ensureColumn(env, 'outbox', 'mutation_id', 'TEXT');
+  await ensureColumn(env, 'outbox', 'base_version', 'INTEGER');
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sync_conflicts (
+     id TEXT PRIMARY KEY,
+     record_id TEXT NOT NULL,
+     collection TEXT NOT NULL,
+     local_data TEXT NOT NULL,
+     remote_data TEXT NOT NULL,
+     remote_odoo_id INTEGER,
+     status TEXT NOT NULL DEFAULT 'open',
+     resolution TEXT,
+     created_at INTEGER NOT NULL,
+     resolved_at INTEGER
+   )`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS audit_events (
+     id TEXT PRIMARY KEY,
+     department_id INTEGER,
+     seq INTEGER,
+     event_type TEXT NOT NULL,
+     subject TEXT,
+     actor_user_id INTEGER,
+     data TEXT,
+     at INTEGER NOT NULL,
+     hash TEXT
+   )`).run();
   schemaReady = true;
+}
+
+async function ensureColumn(env, table, column, definition) {
+  try {
+    const info = await env.DB.prepare(`PRAGMA table_info(${table})`).all();
+    if ((info.results || []).some((row) => row.name === column)) return;
+    await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+  } catch (error) {
+    // Migrasi best-effort: jangan menggagalkan request bila kolom sudah ada.
+    if (!/duplicate column/i.test(String(error || ''))) throw error;
+  }
 }
 
 /**
@@ -382,6 +443,9 @@ async function sarangApiCall(env, settings, path, method = 'GET', body = null, e
   const headers = { accept: 'application/json', ...extraHeaders };
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== null) headers['content-type'] = 'application/json';
+  if (method !== 'GET' && !headers['Idempotency-Key'] && !headers['idempotency-key']) {
+    headers['Idempotency-Key'] = `sarang-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
   const response = await fetchWithTimeout(`${base}${path}`, {
     method,
     headers,
@@ -408,7 +472,7 @@ async function handleSarangToken(request, env) {
   const deviceName = String(body.device_name || 'sarang-webapp').trim();
   if (!identifier || !password) return problem(422, 'validation_failed', 'identifier dan password wajib.');
   try {
-    const result = await sarangApiCall(env, settings, '/v1/auth/token', 'POST', { identifier, password, device_name: deviceName });
+    const result = await sarangApiCall(env, settings, '/v1/auth/token', 'POST', { identifier, password, device_name: deviceName }, { 'Idempotency-Key': `sarang-${Date.now()}` });
     if (result && result.token) await setSetting(env, 'sarang.api.token', result.token);
     if (result && result.refresh_token) await setSetting(env, 'sarang.api.refresh', result.refresh_token);
     return jsonBody({ ok: true, token: result && result.token ? result.token : null });
@@ -417,7 +481,32 @@ async function handleSarangToken(request, env) {
   }
 }
 
+async function handleSarangNotifications(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  const settings = await loadSettings(env);
+  let rest = '';
+  if (url.pathname.startsWith('/api/notifications/')) rest = decodeURIComponent(url.pathname.slice('/api/notifications/'.length));
+  const target = rest ? `/v1/notifications/${rest}` : '/v1/notifications';
+  let body = null;
+  if (request.method !== 'GET' && request.method !== 'DELETE') {
+    try { body = await request.json(); } catch { body = null; }
+  }
+  const extraHeaders = {};
+  const idempotencyKey = request.headers.get('Idempotency-Key') || request.headers.get('idempotency-key');
+  if (idempotencyKey) extraHeaders['Idempotency-Key'] = idempotencyKey;
+  if (request.method !== 'GET' && !idempotencyKey) extraHeaders['Idempotency-Key'] = `sarang-${Date.now()}`;
+  try {
+    const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
+    return jsonBody(result);
+  } catch (error) {
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+  }
+}
+
 async function handleSarangProxy(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
   const settings = await loadSettings(env);
   const rest = url.pathname.slice('/api/sarang/'.length);
   const target = `/v1/${rest}`;
@@ -434,6 +523,18 @@ async function handleSarangProxy(request, env, url) {
   } catch (error) {
     return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
   }
+}
+
+const __rateBuckets = new Map();
+function rateLimit(request, key, limit = 60, windowMs = 60000) {
+  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'local';
+  const bucketKey = `${ip}:${key}`;
+  const now = Date.now();
+  const bucket = __rateBuckets.get(bucketKey) || { count: 0, reset: now + windowMs };
+  if (now > bucket.reset) { bucket.count = 0; bucket.reset = now + windowMs; }
+  bucket.count += 1;
+  __rateBuckets.set(bucketKey, bucket);
+  return bucket.count <= limit;
 }
 
 async function currentSession(request, env) {
@@ -690,6 +791,130 @@ async function odooReady(env, settings) {
 }
 
 // ---------------------------------------------------------------------------
+// Konflik sinkronisasi
+// ---------------------------------------------------------------------------
+
+async function createSyncConflict(env, existing, remoteSerialized, remoteOdooId) {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  // Jangan duplikasi konflik terbuka untuk catatan yang sama.
+  const open = await env.DB.prepare(
+    "SELECT id FROM sync_conflicts WHERE record_id = ? AND status = 'open' LIMIT 1",
+  )
+    .bind(existing.id)
+    .first();
+  if (open) {
+    await env.DB.prepare('UPDATE sync_conflicts SET remote_data = ?, remote_odoo_id = ?, created_at = ? WHERE id = ?')
+      .bind(remoteSerialized, remoteOdooId || null, now, open.id)
+      .run();
+    await env.DB.prepare('UPDATE records SET conflict_id = ? WHERE id = ?').bind(open.id, existing.id).run();
+    return open.id;
+  }
+  await env.DB.prepare(
+    'INSERT INTO sync_conflicts (id, record_id, collection, local_data, remote_data, remote_odoo_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  )
+    .bind(id, existing.id, existing.collection, existing.data, remoteSerialized, remoteOdooId || null, 'open', now)
+    .run();
+  await env.DB.prepare('UPDATE records SET conflict_id = ?, conflict_state = ? WHERE id = ?')
+    .bind(id, 'conflict', existing.id)
+    .run();
+  return id;
+}
+
+async function handleAudit(request, env, url) {
+  if (!rateLimit(request, 'audit', 30, 60000)) return problem(429, 'rate_limited', 'Terlalu banyak permintaan.');
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  // Audit bersifat read-only: teruskan ke log event Odoo (append-only).
+  const settings = await loadSettings(env);
+  const target = '/v1/events';
+  try {
+    const result = await sarangApiCall(env, settings, target, 'GET', null, {});
+    return jsonBody(result);
+  } catch (error) {
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+  }
+}
+
+async function handleConflicts(request, env, url) {
+  if (!rateLimit(request, 'conflicts', 30, 60000)) return problem(429, 'rate_limited', 'Terlalu banyak permintaan.');
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare(
+      "SELECT * FROM sync_conflicts WHERE status = 'open' ORDER BY created_at DESC LIMIT 200",
+    ).all();
+    return jsonBody({
+      items: (rows.results || []).map((row) => ({
+        id: row.id,
+        record_id: row.record_id,
+        collection: row.collection,
+        local: safeJson(row.local_data),
+        remote: safeJson(row.remote_data),
+        created_at: Number(row.created_at || 0),
+      })),
+    });
+  }
+
+  if (request.method !== 'POST') return problem(405, 'method_not_allowed', 'Metode tidak didukung.');
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.');
+  }
+  const conflictId = String(body?.id || url.searchParams.get('id') || '').trim();
+  const choice = String(body?.resolution || body?.choice || '').trim().toLowerCase();
+  if (!conflictId) return problem(400, 'missing_id', 'id konflik wajib.');
+  if (choice !== 'local' && choice !== 'remote') {
+    return problem(400, 'invalid_resolution', 'resolution harus local atau remote.');
+  }
+
+  const conflict = await env.DB.prepare('SELECT * FROM sync_conflicts WHERE id = ?').bind(conflictId).first();
+  if (!conflict) return problem(404, 'not_found', 'Konflik tidak ditemukan.');
+  const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(conflict.record_id).first();
+  if (!record) return problem(404, 'not_found', 'Catatan konflik tidak ditemukan.');
+
+  if (choice === 'local') {
+    await env.DB.prepare("UPDATE records SET dirty = 1, conflict_state = 'none', conflict_id = NULL, updated_at = ? WHERE id = ?")
+      .bind(Date.now(), record.id)
+      .run();
+    // Antrekan ulang upsert lokal.
+    await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND status = 'pending'").bind(record.id).run();
+    await env.DB.prepare("INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'upsert', ?, 'pending', ?)")
+      .bind(record.id, record.collection, record.odoo_id || null, Date.now())
+      .run();
+  } else {
+    let remoteData = {};
+    try {
+      remoteData = JSON.parse(conflict.remote_data || '{}');
+    } catch {
+      remoteData = {};
+    }
+    const serialized = JSON.stringify(remoteData);
+    await env.DB.prepare('UPDATE records SET data = ?, dirty = 0, conflict_state = ?, conflict_id = NULL, updated_at = ?, version = ? WHERE id = ?')
+      .bind(serialized, 'none', Date.now(), Number(record.version || 1) + 1, record.id)
+      .run();
+  }
+
+  await env.DB.prepare("UPDATE sync_conflicts SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?")
+    .bind(choice, Date.now(), conflictId)
+    .run();
+  return jsonBody({ ok: true, id: conflictId, resolution: choice });
+}
+
+function safeJson(value) {
+  try {
+    const parsed = JSON.parse(String(value || '{}'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Sinkronisasi cermin lokal <-> Odoo
 // ---------------------------------------------------------------------------
 
@@ -705,7 +930,7 @@ function isDedicatedSyncCollection(collection) {
 
 async function syncNow(env) {
   const settings = await loadSettings(env);
-  const report = { ok: false, status: 'luring', message: '', pushed: 0, pulled: 0, pending: 0, connected: false, at: new Date().toISOString() };
+  const report = { ok: false, status: 'luring', message: '', pushed: 0, pulled: 0, pending: 0, conflicts: 0, connected: false, at: new Date().toISOString() };
 
   const pendingRow = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
   report.pending = Number(pendingRow?.total || 0);
@@ -832,16 +1057,24 @@ async function syncNow(env) {
       if (!existing) {
         const stamp = Date.now();
         await env.DB.prepare(
-          'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, ?, ?, ?, ?, 0, 0)',
+          'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted, version, conflict_state) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1, ?)',
         )
-          .bind(recordId, collection, row.id, serialized, stamp, stamp)
+          .bind(recordId, collection, row.id, serialized, stamp, stamp, 'none')
           .run();
         report.pulled += 1;
-      } else if (!Number(existing.dirty) && !Number(existing.deleted) && existing.data !== serialized) {
-        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, updated_at = ? WHERE id = ?')
-          .bind(row.id, serialized, Date.now(), recordId)
+      } else if (Number(existing.deleted)) {
+        if (!existing.odoo_id) await env.DB.prepare('UPDATE records SET odoo_id = ? WHERE id = ?').bind(row.id, recordId).run();
+      } else if (!Number(existing.dirty) && existing.data !== serialized) {
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, updated_at = ?, dirty = 0, version = ?, conflict_state = ?, conflict_id = NULL WHERE id = ?')
+          .bind(row.id, serialized, Date.now(), Number(existing.version || 1) + 1, 'none', recordId)
           .run();
         report.pulled += 1;
+      } else if (Number(existing.dirty) && existing.data !== serialized) {
+        await createSyncConflict(env, existing, serialized, row.id);
+        await env.DB.prepare('UPDATE records SET conflict_state = ? WHERE id = ? AND conflict_state != ?')
+          .bind('conflict', recordId, 'conflict')
+          .run();
+        report.conflicts = (report.conflicts || 0) + 1;
       } else if (!existing.odoo_id) {
         await env.DB.prepare('UPDATE records SET odoo_id = ? WHERE id = ?').bind(row.id, recordId).run();
       }
@@ -860,6 +1093,13 @@ async function syncNow(env) {
   try {
     await syncPustakaDomain(env, settings, report);
   } catch (error) {
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+
+  try {
+    await syncEventDomain(env, settings, report);
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
     if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
   }
 
@@ -1036,7 +1276,7 @@ async function syncWebsiteDomain(env, settings, report) {
   const isMissingModel = (e) => /not found|404/i.test(String(e || ''));
   // websites
   try {
-    const sites = await odooCall(env, settings, 'website', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'domain', 'write_date'], limit: 120, order: 'write_date asc' });
+    const sites = await odooCall(env, settings, 'website', 'search_read', [[['write_date', '>=', watermark]]], { fields: ['id', 'name', 'domain', 'write_date'], limit: 120, order: 'write_date asc' });
     for (const r of sites || []) {
       await upsertOdooRecord(env, 'website', r.id, {
         name: r.name,
@@ -1053,7 +1293,7 @@ async function syncWebsiteDomain(env, settings, report) {
   }
   // blog posts
   try {
-    const posts = await odooCall(env, settings, 'blog.post', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'subtitle', 'content', 'is_published', 'website_id', 'write_date'], limit: 120, order: 'write_date asc' });
+    const posts = await odooCall(env, settings, 'blog.post', 'search_read', [[['write_date', '>=', watermark]]], { fields: ['id', 'name', 'subtitle', 'content', 'is_published', 'website_id', 'write_date'], limit: 120, order: 'write_date asc' });
     for (const r of posts || []) {
       const websiteLocalId = await localIdForOdoo(env, 'website', Array.isArray(r.website_id) ? r.website_id[0] : r.website_id);
       const data = { title: r.name, subtitle: r.subtitle || '', body_html: r.content || '', is_published: !!r.is_published, website_id: websiteLocalId || '', published_at: r.is_published ? (r.write_date || '') : '' };
@@ -1066,7 +1306,7 @@ async function syncWebsiteDomain(env, settings, report) {
   }
   // halaman statis
   try {
-    const pages = await odooCall(env, settings, 'website.page', 'search_read', [[['write_date', '>', watermark]]], { fields: ['id', 'name', 'website_id', 'view_id', 'is_published', 'write_date'], limit: 120, order: 'write_date asc' });
+    const pages = await odooCall(env, settings, 'website.page', 'search_read', [[['write_date', '>=', watermark]]], { fields: ['id', 'name', 'website_id', 'view_id', 'is_published', 'write_date'], limit: 120, order: 'write_date asc' });
     for (const r of pages || []) {
       const websiteLocalId = await localIdForOdoo(env, 'website', Array.isArray(r.website_id) ? r.website_id[0] : r.website_id);
       let bodyHtml = '';
@@ -1200,16 +1440,24 @@ async function syncPustakaDomain(env, settings, report) {
       if (!existing) {
         const stamp = Date.now();
         await env.DB.prepare(
-          'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, ?, ?, ?, ?, 0, 0)',
+          'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted, version, conflict_state) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1, ?)',
         )
-          .bind(recordId, collection, row.id, serialized, stamp, stamp)
+          .bind(recordId, collection, row.id, serialized, stamp, stamp, 'none')
           .run();
         report.pulled += 1;
-      } else if (!Number(existing.dirty) && !Number(existing.deleted) && existing.data !== serialized) {
-        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, updated_at = ? WHERE id = ?')
-          .bind(row.id, serialized, Date.now(), recordId)
+      } else if (Number(existing.deleted)) {
+        if (!existing.odoo_id) await env.DB.prepare('UPDATE records SET odoo_id = ? WHERE id = ?').bind(row.id, recordId).run();
+      } else if (!Number(existing.dirty) && existing.data !== serialized) {
+        await env.DB.prepare('UPDATE records SET odoo_id = ?, data = ?, updated_at = ?, dirty = 0, version = ?, conflict_state = ?, conflict_id = NULL WHERE id = ?')
+          .bind(row.id, serialized, Date.now(), Number(existing.version || 1) + 1, 'none', recordId)
           .run();
         report.pulled += 1;
+      } else if (Number(existing.dirty) && existing.data !== serialized) {
+        await createSyncConflict(env, existing, serialized, row.id);
+        await env.DB.prepare('UPDATE records SET conflict_state = ? WHERE id = ? AND conflict_state != ?')
+          .bind('conflict', recordId, 'conflict')
+          .run();
+        report.conflicts = (report.conflicts || 0) + 1;
       } else if (!existing.odoo_id) {
         await env.DB.prepare('UPDATE records SET odoo_id = ? WHERE id = ?').bind(row.id, recordId).run();
       }
@@ -1398,11 +1646,16 @@ function recordFromRow(row) {
     data,
     updated_at: Number(row.updated_at || 0),
     dirty: Number(row.dirty) === 1,
+    version: Number(row.version || 1),
+    conflict_state: String(row.conflict_state || 'none'),
+    conflict_id: row.conflict_id || null,
   };
 }
 
-/** Tulis catatan + antrekan upsert Odoo (dipakai API dan cermin survei). */
-async function writeRecord(env, { id, collection, data }) {
+/** Tulis catatan + antrekan upsert Odoo (dipakai API dan cermin survei).
+ *  Mendukung optimistic concurrency: bila `expectedVersion` diberikan dan
+ *  tidak cocok dengan versi lokal, lempar Error dengan code 'conflict'. */
+async function writeRecord(env, { id, collection, data, expectedVersion = null, mutationId = null }) {
   const serialized = JSON.stringify(data);
   const now = Date.now();
   let recordId = String(id || '').trim();
@@ -1410,26 +1663,45 @@ async function writeRecord(env, { id, collection, data }) {
     ? await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(recordId).first()
     : null;
 
+  if (existing && existing.collection !== collection) {
+    const error = new Error('Koleksi catatan tidak cocok.');
+    error.code = 'collection_mismatch';
+    throw error;
+  }
+
+  const currentVersion = Number(existing?.version || 1);
+  if (existing && expectedVersion !== null && expectedVersion !== undefined && Number(expectedVersion) !== currentVersion) {
+    const error = new Error('Versi catatan berubah; muat ulang sebelum menyimpan.');
+    error.code = 'conflict';
+    error.current = existing;
+    throw error;
+  }
+
+  const nextVersion = existing ? currentVersion + 1 : 1;
+
   if (existing) {
-    await env.DB.prepare('UPDATE records SET data = ?, updated_at = ?, dirty = 1, deleted = 0 WHERE id = ?')
-      .bind(serialized, now, recordId)
+    await env.DB.prepare(
+      'UPDATE records SET data = ?, updated_at = ?, dirty = 1, deleted = 0, version = ?, base_version = ?, conflict_state = ?, conflict_id = NULL WHERE id = ?',
+    )
+      .bind(serialized, now, nextVersion, currentVersion, 'none', recordId)
       .run();
+    // Antrean upsert digabung: hanya satu mutasi pending per catatan.
     await env.DB.prepare("DELETE FROM outbox WHERE record_id = ? AND op = 'upsert' AND status = 'pending'")
       .bind(recordId)
       .run();
   } else {
     if (!recordId) recordId = crypto.randomUUID();
     await env.DB.prepare(
-      'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted) VALUES (?, ?, NULL, ?, ?, ?, 1, 0)',
+      'INSERT INTO records (id, collection, odoo_id, data, created_at, updated_at, dirty, deleted, version, base_version, conflict_state) VALUES (?, ?, NULL, ?, ?, ?, 1, 0, ?, ?, ?)',
     )
-      .bind(recordId, collection, serialized, now, now)
+      .bind(recordId, collection, serialized, now, now, 1, null, 'none')
       .run();
   }
 
   await env.DB.prepare(
-    "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at) VALUES (?, ?, 'upsert', ?, 'pending', ?)",
+    "INSERT INTO outbox (record_id, collection, op, odoo_id, status, created_at, mutation_id, base_version) VALUES (?, ?, 'upsert', ?, 'pending', ?, ?, ?)",
   )
-    .bind(recordId, collection, existing?.odoo_id || null, now)
+    .bind(recordId, collection, existing?.odoo_id || null, now, mutationId || null, expectedVersion !== null && expectedVersion !== undefined ? Number(expectedVersion) : currentVersion)
     .run();
 
   return env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(recordId).first();
@@ -1599,7 +1871,7 @@ async function handleState(request, env, ctx) {
   for (const row of rows.results || []) counts[row.collection] = Number(row.total || 0);
   const pending = await env.DB.prepare("SELECT COUNT(*) AS total FROM outbox WHERE status = 'pending'").first();
 
-  if (ctx && settings['sync.auto'] === '1') ctx.waitUntil(maybeAutoSync(env));
+  // Sinkron otomatis dimatikan; jalankan manual lewat POST /api/sync.
 
   return jsonBody({
     user: { login: session.login, name: session.name, role: session.role },
@@ -1662,7 +1934,28 @@ async function handleRecords(request, env, url) {
       return problem(403, 'forbidden', 'Peran Anda tidak boleh mengubah catatan ini.');
     }
 
-    const row = await writeRecord(env, { id, collection, data });
+    const expectedVersion = body?.expected_version ?? body?.base_version ?? body?.if_version ?? null;
+    const mutationId =
+      String(body?.mutation_id || request.headers.get('Idempotency-Key') || request.headers.get('idempotency-key') || '').trim() ||
+      null;
+
+    let row;
+    try {
+      row = await writeRecord(env, { id, collection, data, expectedVersion, mutationId });
+    } catch (error) {
+      if (error?.code === 'conflict') {
+        return new Response(
+          JSON.stringify({
+            status: 409,
+            code: 'conflict',
+            detail: String(error.message || 'Versi catatan berubah.'),
+            record: recordFromRow(error.current),
+          }),
+          { status: 409, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } },
+        );
+      }
+      throw error;
+    }
     if (collection === 'survey') await syncSurveyQueue(env, row);
     if (collection === 'validasi') await syncSurveyDecision(env, row);
     return jsonBody({ record: recordFromRow(row) });
@@ -1699,6 +1992,62 @@ async function sessionOwnsWebsite(env, settings, session, data) {
   return !!code && code === myColony.toLowerCase();
 }
 
+/** Kode koloni dari catatan `website` (lewat id), atau null bila tak ada. */
+async function websiteColonyForId(env, websiteId) {
+  const id = String(websiteId || '').trim();
+  if (!id) return null;
+  const row = await env.DB.prepare(
+    "SELECT * FROM records WHERE id = ? AND deleted = 0 AND collection = 'website'",
+  )
+    .bind(id)
+    .first();
+  return row ? websiteColonyCode(recordData(row)) || null : null;
+}
+
+/**
+ * Id website yang boleh dibuka sesi ini. `null` berarti semua (admin), array
+ * kosong berarti tidak ada (ratu tanpa koloni / peran lain).
+ */
+async function manageableWebsiteIds(env, settings, session) {
+  if (session.role === 'admin') return null;
+  if (session.role !== 'ratu') return [];
+  let colony = null;
+  try {
+    colony = await colonyCodeForSession(env, settings, session);
+  } catch {
+    colony = null;
+  }
+  if (!colony) return [];
+  const rows = await env.DB.prepare(
+    "SELECT * FROM records WHERE deleted = 0 AND collection = 'website'",
+  ).all();
+  return (rows.results || [])
+    .filter((row) => websiteColonyCode(recordData(row)) === colony.toLowerCase())
+    .map((row) => row.id);
+}
+
+/** true bila sesi boleh mengelola isi website tertentu (ratu: koloninya sendiri). */
+async function canManageWebsite(env, settings, session, websiteId) {
+  if (session.role === 'admin') return true;
+  if (session.role !== 'ratu') return false;
+  let colony = null;
+  try {
+    colony = await colonyCodeForSession(env, settings, session);
+  } catch {
+    colony = null;
+  }
+  if (!colony) return false;
+  const code = await websiteColonyForId(env, websiteId);
+  return !!code && code === colony.toLowerCase();
+}
+
+/** Saring daftar konten website sesuai id yang boleh dibuka. */
+function filterByWebsiteIds(items, allowed) {
+  if (allowed === null) return items;
+  const set = new Set(allowed);
+  return items.filter((rec) => set.has(String(rec.data?.website_id || '')));
+}
+
 function corsJsonBody(data, status = 200, cache = 'public, max-age=60') {
   return new Response(JSON.stringify(data), {
     status,
@@ -1733,7 +2082,7 @@ async function handlePublicWebsiteProjects(request, env, domain) {
     ).bind(host, colony).first();
   } catch { website = null; }
 
-  let sql = "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND json_extract(data, '$.is_published') = 1";
+  let sql = "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND json_extract(data, '$.is_published') = 1 AND json_extract(data, '$.template_id') IS NOT NULL AND json_extract(data, '$.template_id') != ''";
   const binds = [];
   if (website) {
     sql += " AND json_extract(data, '$.website_id') = ?";
@@ -1764,12 +2113,145 @@ async function handlePublicWebsiteProjects(request, env, domain) {
       funding_target: Number(data.funding_target || 0),
       funding_raised: Number(data.funding_raised || 0),
       rab,
+      tasks: Array.isArray(data.tasks) ? data.tasks : [],
+      missions: Array.isArray(data.missions) ? data.missions : (Array.isArray(data.tasks) ? data.tasks : []),
       milestones: Array.isArray(data.milestones) ? data.milestones : [],
       cover_image_url: data.cover_image_url || '',
       published_at: data.published_at || null,
     };
   });
   return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+
+async function handlePublicWebsiteArticles(request, env, domain) {
+  try { await ensureSchema(env); } catch { /* ignore */ }
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+  let website = null;
+  try {
+    website = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'website' AND deleted = 0 AND (lower(json_extract(data, '$.domain')) = ? OR lower(json_extract(data, '$.colony_code')) = ?) LIMIT 1",
+    ).bind(host, colony).first();
+  } catch { website = null; }
+
+  let sql = "SELECT * FROM records WHERE collection = 'blog_post' AND deleted = 0 AND json_extract(data, '$.is_published') = 1";
+  const binds = [];
+  if (website) {
+    sql += " AND json_extract(data, '$.website_id') = ?";
+    binds.push(website.id);
+  }
+  sql += ' ORDER BY updated_at DESC LIMIT 50';
+  let rows = { results: [] };
+  try {
+    rows = binds.length ? await env.DB.prepare(sql).bind(...binds).all() : await env.DB.prepare(sql).all();
+  } catch { rows = { results: [] }; }
+
+  const items = (rows.results || []).map((row) => {
+    const data = recordData(row);
+    return {
+      id: row.id,
+      title: data.title || data.name || '',
+      summary: data.subtitle || data.summary || '',
+      body: data.content || data.body_html || '',
+      published_at: row.updated_at,
+    };
+  });
+  return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+
+async function handlePublicWebsiteGallery(request, env, domain) {
+  try { await ensureSchema(env); } catch { /* ignore */ }
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+  let website = null;
+  try {
+    website = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'website' AND deleted = 0 AND (lower(json_extract(data, '$.domain')) = ? OR lower(json_extract(data, '$.colony_code')) = ?) LIMIT 1",
+    ).bind(host, colony).first();
+  } catch { website = null; }
+
+  let sql = "SELECT * FROM records WHERE collection = 'web_gallery' AND deleted = 0";
+  const binds = [];
+  if (website) {
+    sql += " AND json_extract(data, '$.website_id') = ?";
+    binds.push(website.id);
+  }
+  sql += ' ORDER BY updated_at DESC LIMIT 50';
+  let rows = { results: [] };
+  try {
+    rows = binds.length ? await env.DB.prepare(sql).bind(...binds).all() : await env.DB.prepare(sql).all();
+  } catch { rows = { results: [] }; }
+
+  const items = (rows.results || []).map((row) => {
+    const data = recordData(row);
+    return {
+      id: row.id,
+      title: data.title || data.name || '',
+      description: data.description || '',
+      image_url: data.image_url || data.url || '',
+      published_at: row.updated_at,
+    };
+  });
+  return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+
+async function handlePublicWebsiteMap(request, env, domain) {
+  try { await ensureSchema(env); } catch { /* ignore */ }
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+  let website = null;
+  try {
+    website = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'website' AND deleted = 0 AND (lower(json_extract(data, '$.domain')) = ? OR lower(json_extract(data, '$.colony_code')) = ?) LIMIT 1",
+    ).bind(host, colony).first();
+  } catch { website = null; }
+
+  let rows = { results: [] };
+  try {
+    rows = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'peta' AND deleted = 0 ORDER BY updated_at DESC LIMIT 200",
+    ).all();
+  } catch { rows = { results: [] }; }
+
+  const points = (rows.results || [])
+    .map((row) => {
+      const data = recordData(row);
+      return {
+        id: row.id,
+        name: String(data.name || 'Titik peta'),
+        description: String(data.description || ''),
+        lat: Number(data.lat),
+        lng: Number(data.lng),
+        place: String(data.place || ''),
+        colony_code: String(data.colony_code || '').toLowerCase(),
+        updated_at: row.updated_at,
+      };
+    })
+    .filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lng))
+    .filter((point) => !point.colony_code || !colony || point.colony_code === colony);
+
+  let programs = 0;
+  try {
+    const sql =
+      "SELECT COUNT(*) AS total FROM records WHERE collection = 'project_activity' AND deleted = 0 " +
+      "AND json_extract(data, '$.is_published') = 1 " +
+      "AND json_extract(data, '$.template_id') IS NOT NULL AND json_extract(data, '$.template_id') != '' " +
+      (website
+        ? "AND json_extract(data, '$.website_id') = ?"
+        : "AND lower(json_extract(data, '$.colony_code')) = ?");
+    const result = await env.DB.prepare(sql).bind(website ? website.id : colony).first();
+    programs = Number(result?.total || 0);
+  } catch { programs = 0; }
+
+  // Titik peta dikelola dari aplikasi Sarang Semut (koleksi `peta`), sehingga
+  // halaman peta di situs Canapena selalu mengikuti data webapp.
+  return corsJsonBody({
+    website: website ? recordFromRow(website) : null,
+    colony: colony || '',
+    points,
+    stats: { points: points.length, programs },
+    generated_at: new Date().toISOString(),
+  });
 }
 
 async function handlePublicDonation(request, env, domain) {
@@ -1787,10 +2269,10 @@ async function handlePublicDonation(request, env, domain) {
   } catch {
     return corsJsonBody({ detail: 'Body JSON tidak sah.' }, 400, 'no-store');
   }
-  const projectId = Number(body?.project_id);
+  const rawProjectId = String(body?.project_id || '').trim();
   const amount = Number(body?.amount);
   const donorName = String(body?.donor_name || '').trim();
-  if (!Number.isInteger(projectId) || projectId <= 0) {
+  if (!rawProjectId) {
     return corsJsonBody({ detail: 'Proyek donasi wajib dipilih.' }, 422, 'no-store');
   }
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000_000) {
@@ -1804,13 +2286,17 @@ async function handlePublicDonation(request, env, domain) {
   try {
     project = await env.DB.prepare(
       "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 " +
-      "AND json_extract(data, '$.odoo_project_id') = ? AND json_extract(data, '$.is_published') = 1 LIMIT 1",
-    ).bind(projectId).first();
+      "AND (id = ? OR json_extract(data, '$.odoo_project_id') = ?) AND json_extract(data, '$.is_published') = 1 LIMIT 1",
+    ).bind(rawProjectId, rawProjectId).first();
   } catch { project = null; }
   if (!project) {
     return corsJsonBody({ detail: 'Proyek ini tidak sedang membuka donasi.' }, 404, 'no-store');
   }
   const projectData = recordData(project);
+  const odooProjectId = Number(projectData.odoo_project_id || 0);
+  if (!Number.isInteger(odooProjectId) || odooProjectId <= 0) {
+    return corsJsonBody({ detail: 'Proyek ini belum terhubung ke Odoo.' }, 409, 'no-store');
+  }
   const projectColony = String(projectData.colony_code || '').toLowerCase();
   if (projectColony && projectColony !== colony) {
     return corsJsonBody({ detail: 'Proyek bukan milik situs ini.' }, 403, 'no-store');
@@ -1822,7 +2308,7 @@ async function handlePublicDonation(request, env, domain) {
 
   const payload = {
     colony,
-    project_id: projectId,
+    project_id: odooProjectId,
     amount,
     donor_name: donorName,
     donor_email: String(body?.donor_email || '').trim(),
@@ -1837,9 +2323,10 @@ async function handlePublicDonation(request, env, domain) {
   };
 
   try {
+    const idempotencyKey = request.headers.get('Idempotency-Key') || request.headers.get('idempotency-key') || `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const response = await fetchWithTimeout(`${origin}/v1/public/donations`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(payload),
     }, 30000);
     let result = {};
@@ -1923,6 +2410,10 @@ async function handleWebsiteItem(request, env, id) {
   if (!record || record.collection !== 'website') return problem(404, 'not_found', 'Website tidak ditemukan.');
 
   if (request.method === 'GET') {
+    const settings = await loadSettings(env);
+    if (!(await sessionOwnsWebsite(env, settings, session, recordData(record)))) {
+      return problem(403, 'forbidden', 'Website ini bukan milik koloni Anda.');
+    }
     return jsonBody({ record: recordFromRow(record) });
   }
 
@@ -1936,6 +2427,11 @@ async function handleWebsiteItem(request, env, id) {
     try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
     const data = body?.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+    if (session.role !== 'admin') {
+      const before = String(current.colony_code || '').trim().toLowerCase();
+      const after = String(data.colony_code || current.colony_code || '').trim().toLowerCase();
+      if (before && after !== before) return problem(403, 'forbidden', 'Kode koloni website tidak boleh diubah ratu.');
+    }
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     const row = await writeRecord(env, { id, collection: 'website', data });
@@ -1967,7 +2463,10 @@ async function handleWebPages(request, env, url) {
     sql += ' ORDER BY updated_at DESC LIMIT 300';
     const stmt = binds.length ? env.DB.prepare(sql).bind(...binds) : env.DB.prepare(sql);
     const rows = await stmt.all();
-    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+    const settings = await loadSettings(env);
+    let items = (rows.results || []).map(recordFromRow);
+    items = filterByWebsiteIds(items, await manageableWebsiteIds(env, settings, session));
+    return jsonBody({ items });
   }
 
   if (request.method === 'POST') {
@@ -1978,6 +2477,10 @@ async function handleWebPages(request, env, url) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
     const title = String(data.title || '').trim();
     if (!title) return problem(400, 'missing_title', 'Judul halaman wajib diisi.');
+    const settings = await loadSettings(env);
+    if (!(await canManageWebsite(env, settings, session, data.website_id))) {
+      return problem(403, 'forbidden', 'Halaman ini bukan milik website koloni Anda.');
+    }
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     const row = await writeRecord(env, { id: body?.id, collection: 'web_page', data });
@@ -1992,6 +2495,10 @@ async function handleWebPageItem(request, env, id, action) {
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
   const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
   if (!record || record.collection !== 'web_page') return problem(404, 'not_found', 'Halaman tidak ditemukan.');
+  const settings = await loadSettings(env);
+  if (!(await canManageWebsite(env, settings, session, recordData(record).website_id))) {
+    return problem(403, 'forbidden', 'Konten ini bukan milik website koloni Anda.');
+  }
 
   if (action === 'publish' || action === 'unpublish') {
     if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
@@ -2037,7 +2544,10 @@ async function handleBlogPosts(request, env, url) {
     sql += ' ORDER BY updated_at DESC LIMIT 300';
     const stmt = binds.length ? env.DB.prepare(sql).bind(...binds) : env.DB.prepare(sql);
     const rows = await stmt.all();
-    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+    const settings = await loadSettings(env);
+    let items = (rows.results || []).map(recordFromRow);
+    items = filterByWebsiteIds(items, await manageableWebsiteIds(env, settings, session));
+    return jsonBody({ items });
   }
 
   if (request.method === 'POST') {
@@ -2048,6 +2558,10 @@ async function handleBlogPosts(request, env, url) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
     const title = String(data.title || '').trim();
     if (!title) return problem(400, 'missing_title', 'Judul artikel wajib diisi.');
+    const settings = await loadSettings(env);
+    if (!(await canManageWebsite(env, settings, session, data.website_id))) {
+      return problem(403, 'forbidden', 'Artikel ini bukan milik website koloni Anda.');
+    }
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     const row = await writeRecord(env, { id: body?.id, collection: 'blog_post', data });
@@ -2062,6 +2576,10 @@ async function handleBlogPostItem(request, env, id, action) {
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
   const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
   if (!record || record.collection !== 'blog_post') return problem(404, 'not_found', 'Artikel tidak ditemukan.');
+  const settings = await loadSettings(env);
+  if (!(await canManageWebsite(env, settings, session, recordData(record).website_id))) {
+    return problem(403, 'forbidden', 'Konten ini bukan milik website koloni Anda.');
+  }
 
   if (action === 'publish' || action === 'unpublish') {
     if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
@@ -2107,7 +2625,10 @@ async function handleWebGalleries(request, env, url) {
     sql += ' ORDER BY updated_at DESC LIMIT 300';
     const stmt = binds.length ? env.DB.prepare(sql).bind(...binds) : env.DB.prepare(sql);
     const rows = await stmt.all();
-    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+    const settings = await loadSettings(env);
+    let items = (rows.results || []).map(recordFromRow);
+    items = filterByWebsiteIds(items, await manageableWebsiteIds(env, settings, session));
+    return jsonBody({ items });
   }
 
   if (request.method === 'POST') {
@@ -2118,6 +2639,10 @@ async function handleWebGalleries(request, env, url) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
     const title = String(data.title || '').trim();
     if (!title) return problem(400, 'missing_title', 'Judul galeri wajib diisi.');
+    const settings = await loadSettings(env);
+    if (!(await canManageWebsite(env, settings, session, data.website_id))) {
+      return problem(403, 'forbidden', 'Galeri ini bukan milik website koloni Anda.');
+    }
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     const row = await writeRecord(env, { id: body?.id, collection: 'web_gallery', data });
@@ -2132,6 +2657,10 @@ async function handleWebGalleryItem(request, env, id, action) {
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
   const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
   if (!record || record.collection !== 'web_gallery') return problem(404, 'not_found', 'Galeri tidak ditemukan.');
+  const settings = await loadSettings(env);
+  if (!(await canManageWebsite(env, settings, session, recordData(record).website_id))) {
+    return problem(403, 'forbidden', 'Konten ini bukan milik website koloni Anda.');
+  }
 
   if (action === 'publish' || action === 'unpublish') {
     if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
@@ -2179,7 +2708,10 @@ async function handleProjectActivities(request, env, url) {
     sql += ' ORDER BY updated_at DESC LIMIT 300';
     const stmt = binds.length ? env.DB.prepare(sql).bind(...binds) : env.DB.prepare(sql);
     const rows = await stmt.all();
-    return jsonBody({ items: (rows.results || []).map(recordFromRow) });
+    const settings = await loadSettings(env);
+    let items = (rows.results || []).map(recordFromRow);
+    items = filterByWebsiteIds(items, await manageableWebsiteIds(env, settings, session));
+    return jsonBody({ items });
   }
 
   if (request.method === 'POST') {
@@ -2193,6 +2725,9 @@ async function handleProjectActivities(request, env, url) {
       const myColony = await colonyCodeForSession(env, settings, session);
       const dataColony = String(data.colony_code || '').trim().toUpperCase();
       if (dataColony && myColony && dataColony !== myColony) return problem(403, 'forbidden', 'Proyek bukan dari koloni Anda.');
+    }
+    if (data.website_id && !(await canManageWebsite(env, settings, session, data.website_id))) {
+      return problem(403, 'forbidden', 'Proyek ini bukan milik website koloni Anda.');
     }
     const title = String(data.title || '').trim();
     if (!title) return problem(400, 'missing_title', 'Judul proyek wajib diisi.');
@@ -2210,6 +2745,10 @@ async function handleProjectActivityItem(request, env, id, action) {
   if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
   const record = await env.DB.prepare('SELECT * FROM records WHERE id = ?').bind(id).first();
   if (!record || record.collection !== 'project_activity') return problem(404, 'not_found', 'Proyek tidak ditemukan.');
+  const settings = await loadSettings(env);
+  if (!(await canManageWebsite(env, settings, session, recordData(record).website_id))) {
+    return problem(403, 'forbidden', 'Konten ini bukan milik website koloni Anda.');
+  }
 
   if (action === 'publish' || action === 'unpublish') {
     if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
@@ -2233,6 +2772,9 @@ async function handleProjectActivityItem(request, env, id, action) {
       const myColony = await colonyCodeForSession(env, settings, session);
       const dataColony = String(data.colony_code || '').trim().toUpperCase();
       if (dataColony && myColony && dataColony !== myColony) return problem(403, 'forbidden', 'Proyek bukan dari koloni Anda.');
+    }
+    if (data.website_id && !(await canManageWebsite(env, settings, session, data.website_id))) {
+      return problem(403, 'forbidden', 'Proyek ini bukan milik website koloni Anda.');
     }
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
@@ -2711,6 +3253,19 @@ async function handleSarangProjectTemplateCreate(request, env, templateId) {
     }
   }
 
+  // Odoo core copy already duplicates tasks; ensure milestones are copied (not copied by core).
+  try {
+    const tplMilestones = await odooCall(env, settings, 'project.milestone', 'search_read', [[['project_id', '=', Number(templateId)]], ['name', 'deadline', 'sequence']], { order: 'sequence, id' });
+    for (const m of (Array.isArray(tplMilestones) ? tplMilestones : [])) {
+      const msVals = { project_id: projectId, name: m.name };
+      if (m.deadline) msVals.deadline = String(m.deadline);
+      if (m.sequence !== undefined) msVals.sequence = Number(m.sequence || 0);
+      await odooCall(env, settings, 'project.milestone', 'create', [msVals]);
+    }
+  } catch (e) {
+    return problem(500, 'structure_copy_failed', String(e));
+  }
+
   const rows = await odooCall(env, settings, 'project.project', 'read', [[projectId], ['id', 'name', 'is_template', 'date_start', 'date', 'account_id']]);
   const project = Array.isArray(rows) && rows.length ? rows[0] : { id: projectId, name };
   return jsonBody({ project, analytic_account_id: analyticAccountId, budget_id: budgetId, rab_total: rabTotal });
@@ -2980,6 +3535,14 @@ async function handleDelete(request, env, id) {
   if (!record) return problem(404, 'not_found', 'Catatan tidak ditemukan.');
   if (!canUseCollection(session.role, record.collection, 'write')) {
     return problem(403, 'forbidden', 'Peran Anda tidak boleh menghapus catatan ini.');
+  }
+  const url = new URL(request.url);
+  const expectedVersion = url.searchParams.get('expected_version');
+  if (expectedVersion !== null && Number(expectedVersion) !== Number(record.version || 1)) {
+    return new Response(
+      JSON.stringify({ status: 409, code: 'conflict', detail: 'Versi catatan berubah; muat ulang sebelum menghapus.', record: recordFromRow(record) }),
+      { status: 409, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } },
+    );
   }
 
   if (record.collection === 'survey') {
@@ -3588,6 +4151,14 @@ async function handleRequest(request, env, ctx) {
       });
     }
 
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/articles')) {
+      const rest = url.pathname.slice('/api/public/websites/'.length, -'/articles'.length);
+      return handlePublicWebsiteArticles(request, env, decodeURIComponent(rest));
+    }
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/gallery')) {
+      const rest = url.pathname.slice('/api/public/websites/'.length, -'/gallery'.length);
+      return handlePublicWebsiteGallery(request, env, decodeURIComponent(rest));
+    }
     if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/projects')) {
       const rest = url.pathname.slice('/api/public/websites/'.length, -'/projects'.length);
       return handlePublicWebsiteProjects(request, env, decodeURIComponent(rest));
@@ -3600,6 +4171,11 @@ async function handleRequest(request, env, ctx) {
         return handlePublicDonation(request, env, decodeURIComponent(rest));
       }
       return corsJsonBody({ detail: 'Metode tidak didukung.' }, 405, 'no-store');
+    }
+
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/map')) {
+      const rest = url.pathname.slice('/api/public/websites/'.length, -'/map'.length);
+      return handlePublicWebsiteMap(request, env, decodeURIComponent(rest));
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -3618,6 +4194,15 @@ async function handleRequest(request, env, ctx) {
         }
         if (url.pathname === '/api/freebuff/session' && request.method === 'GET') return handleFreebuffSession(request, env);
         if (url.pathname === '/api/freebuff/register' && request.method === 'POST') return handleFreebuffRegister(request, env);
+        if (url.pathname === '/api/freebuff/wallet') {
+          if (request.method === 'OPTIONS') return corsPreflight();
+          if (request.method === 'GET') return handleFreebuffWallet(request, env);
+        }
+        if (url.pathname === '/api/freebuff/wallet/debit') {
+          if (request.method === 'OPTIONS') return corsPreflight();
+          if (request.method === 'POST') return handleFreebuffWalletDebit(request, env);
+        }
+
         if (url.pathname === '/api/state' && request.method === 'GET') return handleState(request, env, ctx);
         if (url.pathname === '/api/records') return handleRecords(request, env, url);
         if (url.pathname.startsWith('/api/records/') && request.method === 'GET') {
@@ -3629,6 +4214,8 @@ async function handleRequest(request, env, ctx) {
         if (url.pathname.startsWith('/api/records/') && request.method === 'DELETE') {
           return handleDelete(request, env, decodeURIComponent(url.pathname.slice('/api/records/'.length)));
         }
+                 if (url.pathname === '/api/audit') return handleAudit(request, env, url);
+         if (url.pathname === '/api/conflicts') return handleConflicts(request, env, url);
         if (url.pathname === '/api/sync' && (request.method === 'POST' || request.method === 'GET')) {
           return handleSync(request, env);
         }
@@ -3711,6 +4298,8 @@ async function handleRequest(request, env, ctx) {
             return handleSarangMembershipItem(request, env, id, action);
           }
         }
+        if (url.pathname === '/api/sarang/donations/summary') return handleSarangDonationSummary(request, env, url);
+        if (url.pathname === '/api/sarang/donations/reconcile' && request.method === 'POST') return handleSarangDonationReconcile(request, env, url);
         if (url.pathname === '/api/sarang/donations') return handleSarangDonations(request, env, url);
         if (url.pathname.startsWith('/api/sarang/donations/')) {
           const rest = decodeURIComponent(url.pathname.slice('/api/sarang/donations/'.length));
@@ -3721,6 +4310,7 @@ async function handleRequest(request, env, ctx) {
             return handleSarangDonationItem(request, env, id, action);
           }
         }
+        if (url.pathname === '/api/notifications' || url.pathname.startsWith('/api/notifications/')) return handleSarangNotifications(request, env, url);
         // Generic Sarang proxy terakhir agar rute spesifik di atas tidak tertutup.
         if (url.pathname.startsWith('/api/sarang/')) return handleSarangProxy(request, env, url);
 
@@ -3805,16 +4395,116 @@ async function handleFreebuffSession(request, env) {
   );
 }
 
-async function handleFreebuffRegister(request, env) {
-  const auth = getFreebuffAuth(env);
-  if (!auth) return problem(503, 'auth_not_configured', 'Freebuff auth belum dikonfigurasi.');
-  const user = await auth.getUser(request);
-  if (!user) return problem(401, 'unauthorized', 'Belum sign in.');
-  if (!isSameOriginRequest(request, env.APP_ORIGIN)) return new Response(null, { status: 403 });
+async function handleFreebuffWallet(request, env) {
+  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
+  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
+  let user = null;
+  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
+    user = { sub: serviceSub, name: request.headers.get('x-user-name') || '', email: request.headers.get('x-user-email') || '' };
+  } else {
+    const auth = getFreebuffAuth(env);
+    if (!auth) return corsJsonBody({ detail: 'Freebuff auth belum dikonfigurasi.' }, 503, 'no-store');
+    user = await auth.getUser(request);
+    if (!user) return corsJsonBody({ detail: 'Belum sign in.' }, 401, 'no-store');
+  }
+  const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'ewallet' AND deleted = 0 AND json_extract(data, '$.owner_sub') = ? LIMIT 1").bind(user.sub).all();
+  const row = (rows.results || [])[0];
+  const data = row ? recordData(row) : null;
+  const balance = Number(data?.amount || data?.balance || 0);
+  return corsJsonBody({ ok: true, balance, wallet: data, wallet_id: row?.id || null }, 200, 'no-store');
+}
 
+async function handleFreebuffWalletDebit(request, env) {
+  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
+  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
+  let user = null;
+  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
+    user = { sub: serviceSub, name: request.headers.get('x-user-name') || '', email: request.headers.get('x-user-email') || '' };
+  } else {
+    const auth = getFreebuffAuth(env);
+    if (!auth) return corsJsonBody({ detail: 'Freebuff auth belum dikonfigurasi.' }, 503, 'no-store');
+    user = await auth.getUser(request);
+    if (!user) return corsJsonBody({ detail: 'Belum sign in.' }, 401, 'no-store');
+  }
   let body;
   try { body = await request.json(); } catch { body = {}; }
-  const colonyCode = String(body?.colony_code || '').trim().toUpperCase();
+  const amount = Number(body?.amount);
+  const projectId = String(body?.project_id || '').trim();
+  const donorName = String(body?.donor_name || user.name || user.email || 'Semut').trim();
+  if (!Number.isFinite(amount) || amount <= 0) return corsJsonBody({ detail: 'Nominal tidak sah.' }, 422, 'no-store');
+  if (!projectId) return corsJsonBody({ detail: 'Proyek wajib dipilih.' }, 422, 'no-store');
+
+  let project = null;
+  try {
+    project = await env.DB.prepare("SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND (id = ? OR json_extract(data, '$.odoo_project_id') = ?) AND json_extract(data, '$.is_published') = 1 LIMIT 1").bind(projectId, projectId).first();
+  } catch { project = null; }
+  if (!project) return corsJsonBody({ detail: 'Proyek tidak ditemukan.' }, 404, 'no-store');
+  const pdata = recordData(project);
+  const odooProjectId = Number(pdata.odoo_project_id || 0);
+  if (!Number.isInteger(odooProjectId) || odooProjectId <= 0) return corsJsonBody({ detail: 'Proyek belum terhubung ke Odoo.' }, 409, 'no-store');
+
+  const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'ewallet' AND deleted = 0 AND json_extract(data, '$.owner_sub') = ? LIMIT 1").bind(user.sub).all();
+  const row = (rows.results || [])[0];
+  if (!row) return corsJsonBody({ detail: 'Saldo tidak ditemukan.' }, 404, 'no-store');
+  const data = recordData(row);
+  const balance = Number(data?.amount || data?.balance || 0);
+  if (balance < amount) return corsJsonBody({ detail: 'Saldo tidak cukup.' }, 409, 'no-store');
+
+  const newBalance = balance - amount;
+  const updated = { ...data, amount: newBalance, balance: newBalance, updated_at: new Date().toISOString() };
+  await writeRecord(env, { id: row.id, collection: 'ewallet', data: updated });
+
+  const settings = await loadSettings(env);
+  const origin = normalizeOrigin(settings['odoo.url']);
+  if (!origin) return corsJsonBody({ detail: 'Odoo belum terhubung.' }, 503, 'no-store');
+  const colony = String(pdata.colony_code || '').toLowerCase();
+  const payload = {
+    colony,
+    project_id: odooProjectId,
+    amount,
+    donor_name: donorName,
+    donor_email: String(user.email || ''),
+    donor_phone: '',
+    is_anonymous: false,
+    message: 'Donasi dari saldo e-wallet',
+    transfer_ref: `wallet-${user.sub}-${Date.now()}`,
+    proof: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    proof_name: 'wallet-proof.png',
+    proof_type: '',
+    external_ref: `wallet-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  };
+  try {
+    const response = await fetchWithTimeout(`${origin}/v1/public/donations`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', 'Idempotency-Key': `wallet-${Date.now()}-${Math.random().toString(36).slice(2)}` }, body: JSON.stringify(payload) }, 30000);
+    let result = {};
+    try { result = await response.json(); } catch { result = {}; }
+    if (!response.ok) {
+      // rollback balance
+      await writeRecord(env, { id: row.id, collection: 'ewallet', data: { ...data, amount: balance, balance } });
+      return corsJsonBody({ detail: result.detail || result.title || 'Donasi gagal.' }, response.status >= 400 ? response.status : 422, 'no-store');
+    }
+    return corsJsonBody({ ok: true, donation: result.donation || result, balance: newBalance }, 201, 'no-store');
+  } catch (error) {
+    await writeRecord(env, { id: row.id, collection: 'ewallet', data: { ...data, amount: balance, balance } });
+    return corsJsonBody({ detail: `Odoo tidak dapat dihubungi: ${error.message}` }, 502, 'no-store');
+  }
+}
+
+async function handleFreebuffRegister(request, env) {
+  let body;
+  try { body = await request.json(); } catch { body = {}; }
+  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
+  const isService = !!(serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && body?.sub);
+  let user = null;
+  if (isService) {
+    user = { sub: String(body.sub).trim(), name: String(body.name || '').trim(), email: String(body.email || '').trim(), picture: '' };
+  } else {
+    const auth = getFreebuffAuth(env);
+    if (!auth) return problem(503, 'auth_not_configured', 'Freebuff auth belum dikonfigurasi.');
+    user = await auth.getUser(request);
+    if (!user) return problem(401, 'unauthorized', 'Belum sign in.');
+    if (!isSameOriginRequest(request, env.APP_ORIGIN)) return new Response(null, { status: 403 });
+  }
+  const colonyCode = String(body?.colony_code || (isService ? 'CANAPENA' : '')).trim().toUpperCase();
   if (!colonyCode) return problem(422, 'validation_failed', 'colony_code wajib.');
 
   const existing = await env.DB.prepare('SELECT * FROM freebuff_users WHERE sub = ?').bind(user.sub).first();
@@ -3847,37 +4537,54 @@ async function handleFreebuffRegister(request, env) {
   const odooPassword = randomToken();
   const sarangCode = `fb${String(user.sub).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`.toLowerCase();
 
-  let userId;
+  // Cari user Odoo yang sudah ada agar registrasi ulang tidak membuat duplikat.
+  let userId = null;
   try {
-    const userData = { name: user.name || user.email || 'Semut Baru', login: odooLoginName, password: odooPassword };
-    if (groupId) userData.group_ids = [[6, 0, [groupId]]];
-    userId = await odooCall(env, settings, 'res.users', 'create', [userData]);
+    const existingUsers = await odooCall(env, settings, 'res.users', 'search_read', [[['login', '=', odooLoginName]], ['id']], { limit: 1 });
+    if (Array.isArray(existingUsers) && existingUsers.length) {
+      userId = existingUsers[0].id;
+      // Reset password agar token perangkat baru dapat diterbitkan.
+      await odooCall(env, settings, 'res.users', 'write', [[userId], { password: odooPassword }]);
+    } else {
+      const userData = { name: user.name || user.email || 'Semut Baru', login: odooLoginName, password: odooPassword };
+      if (groupId) userData.group_ids = [[6, 0, [groupId]]];
+      userId = await odooCall(env, settings, 'res.users', 'create', [userData]);
+    }
   } catch (e) {
     return problem(500, 'user_create_failed', String(e));
   }
+
   let empId = null;
   try {
-    empId = await odooCall(env, settings, 'hr.employee', 'create', [{
-      name: user.name || 'Semut Baru',
-      department_id: deptId,
-      user_id: userId,
-      sarang_code: sarangCode,
-      sarang_role_code: 'member',
-    }]);
+    const existingEmployees = await odooCall(env, settings, 'hr.employee', 'search_read', [[['user_id', '=', userId]], ['id']], { limit: 1 });
+    if (Array.isArray(existingEmployees) && existingEmployees.length) {
+      empId = existingEmployees[0].id;
+    } else {
+      empId = await odooCall(env, settings, 'hr.employee', 'create', [{
+        name: user.name || 'Semut Baru',
+        department_id: deptId,
+        user_id: userId,
+        sarang_code: sarangCode,
+        sarang_role_code: 'member',
+      }]);
+    }
   } catch (e) {
     return problem(500, 'employee_create_failed', String(e));
   }
   // Buat membership pending agar Ratu koloni dapat memvalidasi/naikkan peran.
   try {
-    await odooCall(env, settings, 'sarang.membership', 'create', [{
-      employee_id: empId,
-      department_id: deptId,
-      kind: 'member',
-      status: 'pending',
-      role_code: 'member',
-      approval_mode: 'steward',
-      fee_mode: 'free',
-    }]);
+    const existingMemberships = await odooCall(env, settings, 'sarang.membership', 'search_read', [[['employee_id', '=', empId], ['department_id', '=', deptId]], ['id']], { limit: 1 });
+    if (!Array.isArray(existingMemberships) || !existingMemberships.length) {
+      await odooCall(env, settings, 'sarang.membership', 'create', [{
+        employee_id: empId,
+        department_id: deptId,
+        kind: 'member',
+        status: 'pending',
+        role_code: 'member',
+        approval_mode: 'steward',
+        fee_mode: 'free',
+      }]);
+    }
   } catch (e) {
     // tidak fatal: pengguna tetap terdaftar dengan akses dasar
   }
@@ -3888,7 +4595,7 @@ async function handleFreebuffRegister(request, env) {
   try {
     const resp = await fetchWithTimeout(`${origin}/v1/auth/token`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': `freebuff-${Date.now()}-${Math.random().toString(36).slice(2)}` },
       body: JSON.stringify({ identifier: odooLoginName, password: odooPassword, device_name: 'freebuff-web' }),
     });
     const text = await resp.text();
@@ -3999,13 +4706,14 @@ async function syncMissionDomain(env, settings, report) {
   // --- Pull ---
   try {
     const rows = await odooCall(env, settings, 'sarang.mission', 'search_read', [[['write_date', '>', watermark]]], {
-      fields: ['id', 'title', 'description', 'department_id', 'template_id', 'state', 'due', 'version', 'protocol_id', 'write_date'],
+      fields: ['id', 'title', 'description', 'department_id', 'template_id', 'assigned_to_id', 'state', 'due', 'version', 'protocol_id', 'write_date'],
       limit: 200,
       order: 'write_date asc',
     });
     for (const r of rows || []) {
       const dept = Array.isArray(r.department_id) ? r.department_id : [r.department_id, ''];
       const tpl = Array.isArray(r.template_id) ? r.template_id : [r.template_id, ''];
+      const assignee = Array.isArray(r.assigned_to_id) ? r.assigned_to_id : [r.assigned_to_id, ''];
       await upsertOdooRecord(env, 'misi', r.id, {
         title: r.title,
         description: r.description || '',
@@ -4013,6 +4721,8 @@ async function syncMissionDomain(env, settings, report) {
         department_name: dept[1] || '',
         template_id: tpl[0] || null,
         template_name: tpl[1] || '',
+        assigned_to_id: assignee[0] || null,
+        assigned_to_name: assignee[1] || '',
         state: r.state || 'proposed',
         due: r.due || '',
         version: r.version || 1,
@@ -4365,4 +5075,163 @@ async function syncDonationDomain(env, settings, report) {
     if (/session|access denied/i.test(String(error))) throw error;
     if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
   }
+}
+
+async function syncEventDomain(env, settings, report) {
+  const watermarkKey = 'sync.event_watermark';
+  let watermark = String(settings[watermarkKey] || SYNC_WATERMARK_START);
+
+  try {
+    const rows = await odooCall(env, settings, 'sarang.event', 'search_read', [[['write_date', '>', watermark]]], {
+      fields: ['id', 'seq', 'event_type', 'subject', 'data', 'actor_employee_id', 'department_id', 'create_date', 'write_date'],
+      limit: 500,
+      order: 'write_date asc',
+    });
+    for (const r of rows || []) {
+      const actor = Array.isArray(r.actor_employee_id) ? r.actor_employee_id : [r.actor_employee_id, ''];
+      const dept = Array.isArray(r.department_id) ? r.department_id : [r.department_id, ''];
+      await upsertOdooRecord(env, 'sarang_event', r.id, {
+        seq: r.seq || 0,
+        type: r.event_type || '',
+        subject: r.subject || '',
+        data: r.data || {},
+        actor: actor[0] || null,
+        department_id: dept[0] || null,
+        at: r.create_date ? (String(r.create_date).endsWith('Z') ? r.create_date : r.create_date + 'Z') : null,
+        updated_at: r.write_date,
+      }, r.write_date, watermark);
+      if (String(r.write_date || '') > watermark) watermark = String(r.write_date);
+    }
+    await setSetting(env, watermarkKey, watermark);
+    settings[watermarkKey] = watermark;
+  } catch (error) {
+    if (/session|access denied/i.test(String(error))) throw error;
+    if (!/not found|404/i.test(String(error || ''))) report.message = report.message || String(error);
+  }
+}
+
+async function handleSarangDonationSummary(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+  const settings = await loadSettings(env);
+  const loginRes = await odooLogin(env, settings);
+  if (!loginRes.ok) return problem(503, 'odoo_unavailable', loginRes.message);
+
+  const myColony = await colonyCodeForSession(env, settings, session);
+  if (session.role === 'ratu' && !myColony) return problem(403, 'forbidden', 'Koloni ratu tidak ditemukan.');
+
+  let result;
+  try {
+    result = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
+  } catch (error) {
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+  }
+  const items = Array.isArray(result?.items) ? result.items : [];
+  const filtered = (session.role === 'ratu' && myColony)
+    ? items.filter((item) => String(item.colony || '').toUpperCase() === myColony)
+    : items;
+
+  const totals = new Map();
+  let verifiedMoveCount = 0;
+  for (const donation of filtered) {
+    const state = String(donation.state || '').toLowerCase();
+    if (!['verified', 'posted'].includes(state)) continue;
+    const allocations = Array.isArray(donation.allocations) ? donation.allocations : [];
+    const hasMove = state === 'posted' && Number(donation.account_move_id || 0) > 0;
+    if (hasMove) verifiedMoveCount += 1;
+    if (allocations.length) {
+      for (const allocation of allocations) {
+        const pid = allocation.project_id || 'unknown';
+        const amount = Number(allocation.amount || 0);
+        const pname = allocation.project || '';
+        if (!totals.has(pid)) totals.set(pid, { project_id: pid, project_name: pname, total: 0, count: 0, posted_moves: 0 });
+        const entry = totals.get(pid);
+        entry.total += amount;
+        entry.count += 1;
+        if (hasMove) entry.posted_moves += 1;
+        if (!entry.project_name && pname) entry.project_name = pname;
+      }
+    } else {
+      const pid = 'unknown';
+      const amount = Number(donation.amount || 0);
+      if (!totals.has(pid)) totals.set(pid, { project_id: pid, project_name: '', total: 0, count: 0, posted_moves: 0 });
+      const entry = totals.get(pid);
+      entry.total += amount;
+      entry.count += 1;
+      if (hasMove) entry.posted_moves += 1;
+    }
+  }
+  return jsonBody({ items: [...totals.values()], authoritative: true, verified_move_count: verifiedMoveCount });
+}
+
+async function handleSarangDonationReconcile(request, env, url) {
+  const session = await currentSession(request, env);
+  if (!session) return problem(401, 'unauthenticated', 'Sesi berakhir. Masuk lagi.');
+  if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
+  const settings = await loadSettings(env);
+  const loginRes = await odooLogin(env, settings);
+  if (!loginRes.ok) return problem(503, 'odoo_unavailable', loginRes.message);
+
+  const myColony = await colonyCodeForSession(env, settings, session);
+  if (session.role === 'ratu' && !myColony) return problem(403, 'forbidden', 'Koloni ratu tidak ditemukan.');
+
+  let donationResult;
+  let projectResult = { items: [] };
+  try {
+    donationResult = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
+    projectResult = await sarangApiCall(env, settings, '/v1/public/projects', 'GET');
+  } catch (error) {
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+  }
+
+  const donations = Array.isArray(donationResult?.items) ? donationResult.items : [];
+  const filteredDonations = (session.role === 'ratu' && myColony)
+    ? donations.filter((item) => String(item.colony || '').toUpperCase() === myColony)
+    : donations;
+  const authoritativeRaised = new Map();
+  for (const project of (Array.isArray(projectResult?.items) ? projectResult.items : [])) {
+    authoritativeRaised.set(String(project.id), Number(project.raised || 0));
+  }
+
+  const totals = new Map();
+  let verifiedMoveCount = 0;
+  for (const donation of filteredDonations) {
+    const state = String(donation.state || '').toLowerCase();
+    if (!['verified', 'posted'].includes(state)) continue;
+    const hasMove = state === 'posted' && Number(donation.account_move_id || 0) > 0;
+    if (hasMove) verifiedMoveCount += 1;
+    const allocations = Array.isArray(donation.allocations) ? donation.allocations : [];
+    if (allocations.length) {
+      for (const allocation of allocations) {
+        const pid = String(allocation.project_id || '');
+        if (!pid) continue;
+        const amount = Number(allocation.amount || 0);
+        totals.set(pid, (totals.get(pid) || 0) + amount);
+      }
+    }
+  }
+
+  const projects = await env.DB.prepare("SELECT id, data FROM records WHERE collection = 'project_activity' AND deleted = 0").all();
+  let updated = 0;
+  for (const [pid, total] of totals.entries()) {
+    for (const p of projects.results || []) {
+      let pdata = {};
+      try { pdata = JSON.parse(p.data || '{}'); } catch { pdata = {}; }
+      if (String(pdata.odoo_project_id || pdata.id || '') !== pid && String(p.id) !== pid) continue;
+      const raised = authoritativeRaised.has(pid) ? authoritativeRaised.get(pid) : total;
+      pdata.funding_raised = raised;
+      pdata.funding_reconciled_at = new Date().toISOString();
+      pdata.funding_reconcile_source = authoritativeRaised.has(pid) ? 'odoo_journal' : 'odoo_donation';
+      await env.DB.prepare('UPDATE records SET data = ?, dirty = 1 WHERE id = ?').bind(JSON.stringify(pdata), p.id).run();
+      updated += 1;
+    }
+  }
+  return jsonBody({
+    ok: true,
+    updated,
+    authoritative: true,
+    verified_move_count: verifiedMoveCount,
+    totals: [...totals.entries()].map(([k, v]) => ({ project_id: k, total: v, raised: authoritativeRaised.get(k) ?? v })),
+  });
 }

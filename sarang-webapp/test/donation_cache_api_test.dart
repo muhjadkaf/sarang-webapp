@@ -37,4 +37,29 @@ void main() {
     final items = await api.records('donasi');
     expect(items, isEmpty);
   });
+
+  test('sarangDonationSummary parses items', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, '/api/sarang/donations/summary');
+      return http.Response(jsonEncode({'items': [
+        {'project_id': 1, 'project_name': 'P1', 'total': 1000, 'count': 1}
+      ]}), 200);
+    });
+    final api = LocalApi(baseUrl: 'http://example.test', httpClient: client);
+    final items = await api.sarangDonationSummary();
+    expect(items.length, 1);
+    expect(items.first['total'], 1000);
+  });
+
+
+  test('sarangDonationReconcile parses result', () async {
+    final client = MockClient((request) async {
+      expect(request.url.path, '/api/sarang/donations/reconcile');
+      return http.Response(jsonEncode({'ok': true, 'updated': 1}), 200);
+    });
+    final api = LocalApi(baseUrl: 'http://example.test', httpClient: client);
+    final res = await api.sarangDonationReconcile();
+    expect(res['ok'], true);
+  });
+
 }

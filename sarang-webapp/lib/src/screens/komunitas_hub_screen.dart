@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
+import 'canapena_community_screen.dart';
 import 'komunitas_menu_screen.dart';
 import 'pustaka_menu_screen.dart';
 
@@ -37,7 +38,7 @@ class _KomunitasHubScreenState extends State<KomunitasHubScreen>
     roles: [],
   );
 
-  static const _tabLabels = <String>['Kabar/Forum', 'Pustaka'];
+  static const _tabLabels = <String>['Kabar/Forum', 'Komunitas Canapena', 'Pustaka'];
 
   @override
   void initState() {
@@ -73,6 +74,7 @@ class _KomunitasHubScreenState extends State<KomunitasHubScreen>
             controller: _tabs,
             children: [
               KomunitasMenuScreen(menu: _komunitasMenu),
+              const CanapenaCommunityScreen(),
               PustakaMenuScreen(menu: _pustakaMenu),
             ],
           ),

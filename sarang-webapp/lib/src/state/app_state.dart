@@ -22,7 +22,7 @@ class AppState extends ChangeNotifier {
   bool _syncing = false;
   bool _saving = false;
   String? _error;
-  Timer? _timer;
+  // Timer otomatis dinonaktifkan: sinkron hanya manual.
   Timer? _debounce;
 
   LocalApi get api => _api;
@@ -67,7 +67,6 @@ class AppState extends ChangeNotifier {
     }
     _restoring = false;
     notifyListeners();
-    _restartTimer();
   }
 
   /// Masuk lewat API cermin. Bila Odoo hidup, kredensial Odoo divalidasi
@@ -77,7 +76,6 @@ class AppState extends ChangeNotifier {
     await _store.saveToken(result.token);
     _user = result.user;
     await _refresh(quiet: true);
-    _restartTimer();
   }
 
   Future<void> refresh({bool quiet = false}) => _refresh(quiet: quiet);
@@ -133,8 +131,20 @@ class AppState extends ChangeNotifier {
     return report;
   }
 
-  Future<LocalRecord> saveRecord(String collection, {String? id, required Map<String, dynamic> data}) async {
-    final record = await _api.save(collection: collection, id: id, data: data);
+  Future<LocalRecord> saveRecord(
+    String collection, {
+    String? id,
+    required Map<String, dynamic> data,
+    int? expectedVersion,
+    String? mutationId,
+  }) async {
+    final record = await _api.save(
+      collection: collection,
+      id: id,
+      data: data,
+      expectedVersion: expectedVersion,
+      mutationId: mutationId,
+    );
     _scheduleSync();
     return record;
   }
@@ -145,6 +155,15 @@ class AppState extends ChangeNotifier {
   }
 
   Future<List<LocalRecord>> loadRecords(String collection) async => _api.records(collection);
+
+  Future<List<SyncConflict>> loadConflicts() async => _api.conflicts();
+
+  Future<List<Map<String, dynamic>>> loadAudit() async => _api.audit();
+
+  Future<void> resolveConflict(String id, String resolution) async {
+    await _api.resolveConflict(id, resolution);
+    _scheduleSync();
+  }
 
   Future<SettingsResult> saveSettings({
     required String odooUrl,
@@ -194,27 +213,17 @@ class AppState extends ChangeNotifier {
     await _store.clear();
     _user = null;
     _snapshot = null;
-    _timer?.cancel();
     notifyListeners();
   }
 
+  // Sinkron manual: jangan otomatis mendorong outbox setelah penulisan.
   void _scheduleSync() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(seconds: 2), () {
-      if (autoSync) unawaited(syncNow(silent: true));
-    });
   }
 
-  void _restartTimer() {
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) {
-      if (autoSync) unawaited(syncNow(silent: true));
-    });
-  }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _debounce?.cancel();
     _api.close();
     super.dispose();
