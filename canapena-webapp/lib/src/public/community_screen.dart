@@ -1,4 +1,4 @@
-import 'dart:html' as html;
+﻿import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
@@ -14,11 +14,10 @@ import 'live_updates.dart';
 
 /// Tab **Komunitas** situs publik.
 ///
-/// Komunitas adalah klien Odoo Discuss (Sarang Semut) yang sudah dilengkapi
-/// LiveKit: saat server Odoo menyala, panel diskusi dimuat langsung dari
-/// `/web` dan koneksinya memakai WebSocket Odoo yang diteruskan Worker. Saat
-/// Odoo mati, halaman menampilkan salinan kabar komunitas dari D1 dan tetap
-/// bisa menerima kabar baru lewat push WebSocket LiveHub (tanpa polling).
+/// Ruang komunikasi komunitas Canapena:
+/// - Chat komunitas (D1 + LiveHub, real-time) untuk ratu/pengurus dan anggota.
+/// - Odoo Discuss (iframe /web) saat Odoo menyala, untuk diskusi kerja.
+/// - LiveKit untuk panggilan video/audio.
 class PublicCommunityScreen extends StatefulWidget {
   const PublicCommunityScreen({super.key});
 
@@ -36,6 +35,7 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
   bool _checking = true;
   bool _online = false;
   bool _sending = false;
+  bool _showDiscuss = false;
   String? _error;
   List<Map<String, dynamic>> _posts = const [];
   String _livekitUrl = '';
@@ -123,28 +123,65 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
     }
   }
 
+  String _roleLabel(String? role) {
+    switch ((role ?? '').toLowerCase()) {
+      case 'ratu':
+        return 'Ratu';
+      case 'admin':
+      case 'pengurus':
+        return 'Pengurus';
+      case 'steward':
+        return 'Pengurus';
+      case 'member':
+      case 'anggota':
+        return 'Anggota';
+      default:
+        return '';
+    }
+  }
+
+  Color _roleColor(String? role) {
+    switch ((role ?? '').toLowerCase()) {
+      case 'ratu':
+        return const Color(0xFF8A5A00);
+      case 'admin':
+      case 'pengurus':
+      case 'steward':
+        return kBlue;
+      case 'member':
+      case 'anggota':
+        return kGreen;
+      default:
+        return kMuted;
+    }
+  }
+
   Future<void> _send() async {
     final text = _post.text.trim();
     final messenger = ScaffoldMessenger.of(context);
     if (text.isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('Tulis kabar dulu.')));
+      messenger.showSnackBar(const SnackBar(content: Text('Tulis pesan dulu.')));
       return;
     }
-    final author = AppScope.of(context).user?.displayName ?? '';
+    final user = AppScope.of(context).user;
+    final author = user?.displayName ?? '';
+    final role = user?.role ?? 'member';
     setState(() => _sending = true);
     try {
       await AppScope.of(context).saveRecord('komunitas', data: {
-        'name': text.length > 60 ? '${text.substring(0, 60)}…' : text,
+        'name': text.length > 60 ? '${text.substring(0, 60)}...' : text,
         'description': text,
         'author': author,
+        'role': role,
+        'author_role': role,
         'status': 'baru',
         'updated': DateTime.now().toIso8601String(),
       });
       _post.clear();
       await _loadStatus();
-      messenger.showSnackBar(const SnackBar(content: Text('Kabar terkirim ke komunitas.')));
+      messenger.showSnackBar(const SnackBar(content: Text('Pesan terkirim ke komunitas.')));
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('Gagal mengirim kabar: $error')));
+      messenger.showSnackBar(SnackBar(content: Text('Gagal mengirim pesan: $error')));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -184,15 +221,22 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
     }
   }
 
+  void _openDiscussTab() {
+    html.window.open('${html.window.location.origin}/web#action=mail.action_discuss', '_blank');
+  }
+
   @override
   Widget build(BuildContext context) {
-    final signedIn = AppScope.of(context).user != null;
+    final user = AppScope.of(context).user;
+    final signedIn = user != null;
+    final role = (user?.role ?? '').toLowerCase();
+    final canUseDiscuss = _online && (role == 'ratu' || role == 'admin' || role == 'pengurus' || role == 'steward');
     return ListView(
       padding: EdgeInsets.zero,
       children: [
         Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
+            constraints: const BoxConstraints(maxWidth: 980),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
               child: Column(
@@ -204,8 +248,8 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Ruang diskusi warga, relawan, dan donatur. Diskusi memakai Odoo Discuss '
-                    'Sarang Semut; panggilan video memakai LiveKit.',
+                    'Ruang komunikasi ratu, pengurus, dan anggota. Gunakan chat komunitas untuk pesan harian, '
+                    'Odoo Discuss untuk diskusi kerja, dan LiveKit untuk telepon/video.',
                     style: TextStyle(fontSize: 13, color: kMuted, height: 1.6),
                   ),
                   const SizedBox(height: 16),
@@ -221,9 +265,13 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
                       _errorCard(),
                       const SizedBox(height: 16),
                     ],
-                    if (_online) _discussCard(signedIn) else _offlineCard(signedIn),
+                    _chatCard(signedIn),
                     const SizedBox(height: 16),
-                    _actionsCard(signedIn),
+                    _actionsCard(signedIn, canUseDiscuss),
+                    if (_online && _showDiscuss && signedIn) ...[
+                      const SizedBox(height: 16),
+                      _discussCard(),
+                    ],
                   ],
                 ],
               ),
@@ -238,10 +286,10 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
     final live = _live?.state == LiveState.live;
     final color = _online ? kGreen : kAmber;
     final label = _checking
-        ? 'Memeriksa server…'
+        ? 'Memeriksa server...'
         : _online
-            ? 'Odoo aktif — diskusi live'
-            : 'Odoo tidak aktif — mode salinan D1';
+            ? 'Odoo aktif — Discuss & sinkron tersedia'
+            : 'Odoo tidak aktif — chat tetap jalan (salinan D1)';
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -251,25 +299,18 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
       ),
       child: Row(
         children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  label,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kInk),
-                ),
+                Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: kInk)),
                 const SizedBox(height: 2),
                 Text(
                   live
-                      ? 'Kanal live tersambung. Perubahan tampil tanpa muat ulang.'
-                      : 'Menyambung kanal live… data tetap tampil dari salinan terakhir.',
+                      ? 'Kanal live tersambung. Pesan baru tampil tanpa muat ulang.'
+                      : 'Menyambung kanal live... pesan tetap tampil dari salinan terakhir.',
                   style: const TextStyle(fontSize: 11.5, color: kMuted),
                 ),
               ],
@@ -299,37 +340,10 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
     );
   }
 
-  Widget _discussCard(bool signedIn) {
-    if (!signedIn) {
-      return _panel(
-        title: 'Diskusi live Odoo Discuss',
-        body: 'Masuk dengan akun Sarang untuk membuka panel diskusi. Setelah masuk, '
-            'panel Odoo Discuss dan panggilan LiveKit terbuka langsung di halaman ini.',
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton(onPressed: _openLogin, child: const Text('Masuk untuk berdiskusi')),
-        ),
-      );
-    }
+  Widget _chatCard(bool signedIn) {
     return _panel(
-      title: 'Diskusi live Odoo Discuss',
-      body: 'Panel di bawah adalah klien Odoo Discuss Sarang Semut. Jika muncul halaman '
-          'masuk, gunakan akun Sarang/Odoo Anda sekali saja; sesi tersimpan di peramban.',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          height: 620,
-          child: HtmlElementView(viewType: _viewType, key: ValueKey(_iframeUrl)),
-        ),
-      ),
-    );
-  }
-
-  Widget _offlineCard(bool signedIn) {
-    return _panel(
-      title: 'Kabar komunitas dari salinan D1',
-      body: 'Server Odoo sedang tidak bisa dihubungi, jadi halaman menampilkan kabar yang '
-          'tersimpan di D1. Kabar baru tetap bisa dikirim dan akan disinkronkan ke Odoo saat menyala.',
+      title: 'Chat komunitas',
+      body: 'Ratu/pengurus dan anggota bisa saling bertukar pesan di sini. Pesan tersimpan dan tampil real-time.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -339,7 +353,7 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
               minLines: 2,
               maxLines: 4,
               decoration: const InputDecoration(
-                hintText: 'Tulis kabar atau pertanyaan untuk komunitas…',
+                hintText: 'Tulis pesan untuk komunitas...',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -349,13 +363,9 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
               child: FilledButton.icon(
                 onPressed: _sending ? null : _send,
                 icon: _sending
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.send, size: 16),
-                label: const Text('Kirim kabar'),
+                label: const Text('Kirim pesan'),
               ),
             ),
             const SizedBox(height: 16),
@@ -372,7 +382,7 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
                 children: [
                   const Expanded(
                     child: Text(
-                      'Masuk untuk ikut mengirim kabar ke komunitas.',
+                      'Masuk untuk ikut chat dengan ratu/pengurus dan anggota lain.',
                       style: TextStyle(fontSize: 12, color: kMuted),
                     ),
                   ),
@@ -384,7 +394,7 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
           ],
           if (_posts.isEmpty)
             const Text(
-              'Belum ada kabar tersimpan. Pengurus dapat menulis kabar setelah masuk.',
+              'Belum ada pesan. Mulai percakapan komunitas.',
               style: TextStyle(fontSize: 12.5, color: kMuted, height: 1.5),
             )
           else
@@ -399,6 +409,9 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
     final author = '${post['author'] ?? ''}'.trim();
     final title = '${post['title'] ?? ''}'.trim();
     final body = '${post['body'] ?? ''}'.trim();
+    final role = '${post['role'] ?? ''}'.trim();
+    final roleLabel = _roleLabel(role);
+    final roleColor = _roleColor(role);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -413,9 +426,9 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
           Row(
             children: [
               CircleAvatar(
-                radius: 12,
-                backgroundColor: kBlue.withValues(alpha: 0.12),
-                foregroundColor: kBlue,
+                radius: 13,
+                backgroundColor: roleColor.withValues(alpha: 0.12),
+                foregroundColor: roleColor,
                 child: Text(
                   author.isEmpty ? '?' : author.substring(0, 1).toUpperCase(),
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
@@ -423,23 +436,34 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  author.isEmpty ? 'Anggota komunitas' : author,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kInk),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      author.isEmpty ? 'Anggota komunitas' : author,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kInk),
+                    ),
+                    if (roleLabel.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: roleColor.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: roleColor.withValues(alpha: 0.25)),
+                        ),
+                        child: Text(roleLabel, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: roleColor)),
+                      ),
+                  ],
                 ),
               ),
-              Text(
-                formatRelative(updated),
-                style: const TextStyle(fontSize: 10.5, color: kMuted),
-              ),
+              Text(formatRelative(updated), style: const TextStyle(fontSize: 10.5, color: kMuted)),
             ],
           ),
-          if (title.isNotEmpty) ...[
+          if (title.isNotEmpty && title != body) ...[
             const SizedBox(height: 8),
-            Text(
-              title,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kInk),
-            ),
+            Text(title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kInk)),
           ],
           if (body.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -450,11 +474,10 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
     );
   }
 
-  Widget _actionsCard(bool signedIn) {
+  Widget _actionsCard(bool signedIn, bool canUseDiscuss) {
     return _panel(
-      title: 'Ruang komunitas',
-      body: 'Panggilan video LiveKit dipakai untuk pertemuan relawan dan pendampingan warga. '
-          'Data anggota, lokasi koloni, dan rumah warga ada di halaman komunitas lengkap.',
+      title: 'Discuss & Telepon',
+      body: 'Odoo Discuss dipakai untuk diskusi kerja ratu/pengurus. LiveKit dipakai untuk telepon/video komunitas.',
       child: Wrap(
         spacing: 10,
         runSpacing: 10,
@@ -462,8 +485,22 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
           FilledButton.icon(
             onPressed: _openLiveKit,
             icon: const Icon(Icons.videocam_outlined, size: 18),
-            label: const Text('Ruang video LiveKit'),
+            label: const Text('Telepon / Video (LiveKit)'),
           ),
+          if (_online)
+            OutlinedButton.icon(
+              onPressed: signedIn
+                  ? () => setState(() => _showDiscuss = !_showDiscuss)
+                  : _openLogin,
+              icon: const Icon(Icons.forum_outlined, size: 18),
+              label: Text(_showDiscuss ? 'Sembunyikan Discuss' : 'Buka Odoo Discuss'),
+            ),
+          if (_online)
+            OutlinedButton.icon(
+              onPressed: _openDiscussTab,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Discuss di tab baru'),
+            ),
           OutlinedButton.icon(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const CanapenaCommunityScreen()),
@@ -474,6 +511,20 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
           if (!signedIn)
             TextButton(onPressed: _openLogin, child: const Text('Masuk')),
         ],
+      ),
+    );
+  }
+
+  Widget _discussCard() {
+    return _panel(
+      title: 'Odoo Discuss',
+      body: 'Panel Discuss Sarang Semut. Ratu/pengurus dapat memakai ini untuk diskusi internal dan koordinasi.',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 620,
+          child: HtmlElementView(viewType: _viewType, key: ValueKey(_iframeUrl)),
+        ),
       ),
     );
   }
@@ -490,10 +541,7 @@ class _PublicCommunityScreenState extends State<PublicCommunityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kInk),
-          ),
+          Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kInk)),
           const SizedBox(height: 4),
           Text(body, style: const TextStyle(fontSize: 12, color: kMuted, height: 1.55)),
           const SizedBox(height: 14),
