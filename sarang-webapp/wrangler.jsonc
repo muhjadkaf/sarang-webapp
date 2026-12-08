@@ -1,0 +1,20 @@
+﻿{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sarang-webapp",
+  "main": "worker.bundled.js",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./build/web",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sarang-webapp",
+      "database_id": "f8fa5bcd-6fee-414f-b8a2-60f3d0ea72a4"
+    }
+  ]
+}
