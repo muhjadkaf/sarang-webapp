@@ -181,8 +181,27 @@ find build/web -name '*.symbols' -delete
 rm -f build/web/.last_build_id
 ```
 
-Deploy memakai `sites_manifest.json` (environment **preview**). Binding D1 `DB`
-dipasang lewat Sites → Storage.
+Deploy memakai `wrangler.jsonc` ke akun Cloudflare pemilik (Worker `canapena`,
+D1 `canapena`, aset dari `build/web`):
+
+```bash
+cd canapena-webapp
+npm ci
+npm run deploy            # build:worker + wrangler deploy
+```
+
+Secret yang dibutuhkan (set sekali, jangan di repo): `CANAPENA_SERVICE_TOKEN`,
+`ODOO_URL`, `ODOO_DB`, `ODOO_USER`, `ODOO_PASSWORD`.
+
+```bash
+printf '%s' "$VALUE" | npx wrangler secret put ODOO_URL
+```
+
+Login memakai akun internal (`POST /api/auth/login`, tabel `sessions`). Rute
+Sign in with Freebuff (`/auth/freebuff/*`, `/api/freebuff/session|register`)
+sudah dihapus dan membalas **410**; `sites_manifest.json` serta
+`cloudflare/canapena-proxy.js` hanya disimpan sebagai jalur rollback ke situs
+Freebuff lama.
 
 Pengaturan Odoo bisa diisi dari dua tempat (Sites → Settings → Secrets lebih
 dulu bila diisi):

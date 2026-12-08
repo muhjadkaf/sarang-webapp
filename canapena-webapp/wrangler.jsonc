@@ -1,0 +1,51 @@
+/**
+ * Konfigurasi Cloudflare Workers untuk Canapena.
+ *
+ * Deploy: `npm run deploy` (menjalankan build:worker lalu wrangler deploy).
+ * Belum dipakai sampai Fase 3 rencana migrasi; tidak ada deploy otomatis.
+ *
+ * Database D1 `canapena` (id 72a2460a-52d2-4b83-90e0-f8c263a2d623) dibuat
+ * 7 Des 2026 di akun Cloudflare pemilik.
+ *
+ * Yang harus diisi sebelum deploy pertama:
+ *   1. `database_id` — sudah terisi.
+ *   2. Secret lewat `wrangler secret put`: CANAPENA_SERVICE_TOKEN, dan
+ *      ODOO_URL / ODOO_DB / ODOO_USER / ODOO_PASSWORD bila tidak diisi dari
+ *      layar Akun aplikasi.
+ *   3. Folder `build/web` harus ada (`flutter build web --release`).
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "canapena",
+  "main": "worker.bundled.js",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./build/web",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "canapena",
+      "database_id": "72a2460a-52d2-4b83-90e0-f8c263a2d623"
+    }
+  ],
+  // Push WebSocket untuk halaman publik (tanpa polling). Saat Odoo mati,
+  // halaman memakai salinan D1; saat Odoo hidup, `/websocket` diteruskan.
+  "durable_objects": {
+    "bindings": [{ "name": "LIVE", "class_name": "LiveHub" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["LiveHub"] }
+  ],
+  // Domain kustom langsung ke Worker ini (menggantikan proxy `canapena-proxy`
+  // yang dihapus 7 Des 2026 saat cutover).
+  "routes": [
+    { "pattern": "canapena.lokal.or.id", "custom_domain": true }
+  ]
+}

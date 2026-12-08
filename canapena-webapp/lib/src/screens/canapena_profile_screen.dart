@@ -7,6 +7,7 @@ import '../api/models.dart';
 import '../app.dart';
 import '../format.dart';
 import 'canapena_community_screen.dart';
+import 'login_screen.dart';
 
 /// Layar Profil Yayasan Canapena — data member komunitas live dari worker.
 class CanapenaProfileScreen extends StatefulWidget {
@@ -142,13 +143,15 @@ class _CanapenaProfileScreenState extends State<CanapenaProfileScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (!state.signedIn) ...[
-                      Text('Belum masuk. Daftar/masuk dengan Google untuk melihat data komunitas Anda.',
+                      Text('Belum masuk. Masuk dengan akun koloni untuk melihat data komunitas Anda.',
                           style: TextStyle(color: scheme.onSurfaceVariant)),
                       const SizedBox(height: 8),
                       FilledButton.icon(
-                        onPressed: () => Navigator.of(context).pushNamed('/freebuff'),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const LoginScreen()),
+                        ),
                         icon: const Icon(Icons.login, size: 18),
-                        label: const Text('Daftar / Masuk (Google)'),
+                        label: const Text('Masuk'),
                       ),
                     ] else ...[
                       _ProfileRow(label: 'Nama', value: state.user?.displayName ?? '-'),

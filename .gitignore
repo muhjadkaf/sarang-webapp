@@ -71,3 +71,7 @@ app.*.map.json
 
 # Local screenshots
 /*.png
+
+# Wrangler state & secret lokal Canapena
+/canapena-webapp/.wrangler/
+/canapena-webapp/.dev.vars

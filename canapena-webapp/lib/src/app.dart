@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'screens/freebuff_register_screen.dart';
-import 'screens/home_shell.dart';
-import 'screens/login_screen.dart';
+import 'public/public_shell.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
 
@@ -42,9 +40,7 @@ class _CanapenaWebAppState extends State<CanapenaWebApp> {
             darkTheme: buildTheme(_state.theme, Brightness.dark),
             home: _state.restoring
                 ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-                : (Uri.base.path.startsWith('/freebuff')
-                    ? const FreebuffRegisterScreen()
-                    : (_state.signedIn ? const HomeShell() : const LoginScreen())),
+                : const PublicShell(),
           ),
         );
       },

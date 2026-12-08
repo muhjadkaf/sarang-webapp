@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../app.dart';
-import 'freebuff_register_screen.dart';
 import '../theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -13,8 +12,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _identifier = TextEditingController(text: 'admin');
-  final _password = TextEditingController(text: 'admin');
+  final _identifier = TextEditingController();
+  final _password = TextEditingController();
 
   bool _busy = false;
   bool _obscure = true;
@@ -40,6 +39,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     try {
       await AppScope.of(context).login(identifier: identifier, password: password);
+      if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
     } on ApiProblem catch (problem) {
       if (mounted) setState(() => _error = problem.message);
     } catch (error) {
@@ -49,16 +49,13 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _openFreebuff() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const FreebuffRegisterScreen()),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
+      appBar: Navigator.of(context).canPop()
+          ? AppBar(backgroundColor: Colors.transparent, title: const Text('Masuk'))
+          : null,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -78,10 +75,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: const Icon(Icons.hive_outlined, size: 30, color: sarangSeed),
                       ),
                       const SizedBox(height: 16),
-                      Text('Sarang Semut', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+                      Text('Masuk ke Canapena', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 4),
                       Text(
-                        'Cermin data koloni di Freebuff Sites, tersinkron ke Odoo saat server hidup.',
+                        'Akun anggota untuk melihat komunitas, donasi, dan ruang kerja koloni.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
                       ),
@@ -124,14 +121,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             : const Text('Masuk'),
                       ),
                       const SizedBox(height: 14),
-                      OutlinedButton.icon(
-                        onPressed: _busy ? null : _openFreebuff,
-                        icon: const Icon(Icons.login),
-                        label: const Text('Daftar koloni via Freebuff (Google)'),
-                      ),
-                      const SizedBox(height: 14),
                       Text(
-                        'Admin bawaan Odoo: admin / admin. Saat Odoo offline, kredensial terakhir yang berhasil tetap berlaku.',
+                        'Belum punya akun? Hubungi pengurus yayasan di 0878.8637.7779.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
                       ),

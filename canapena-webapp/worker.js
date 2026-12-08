@@ -1,5 +1,3 @@
-import { createFreebuffAuth, isSameOriginRequest } from '@freebuff/auth';
-
 /**
  * Sarang Semut Webapp — Worker Freebuff Sites.
  *
@@ -34,7 +32,7 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'peta', 'project_activity', 'sarang_membership', 'sarang_event', 'komunitas_lokasi', 'komunitas_rumah']);
+const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'peta', 'project_activity', 'sarang_membership', 'sarang_event', 'komunitas_lokasi', 'komunitas_rumah', 'donation_intent']);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
@@ -67,6 +65,7 @@ const COLLECTION_ROLES = {
   jejaring: { read: ['ratu'], write: ['ratu'] },
   komunitas_lokasi: { read: null, write: null },
   komunitas_rumah: { read: null, write: null },
+  donation_intent: { read: ['ratu', 'admin'], write: ['ratu', 'admin'] },
   koloni: { read: [], write: [] },
   qr: { read: [], write: [] },
   theater_editor: { read: [], write: [] },
@@ -120,11 +119,284 @@ function problem(status, code, detail) {
 }
 
 function normalizeOrigin(raw) {
-  return String(raw || '').trim().replace(/\/+$/, '');
+  const value = String(raw || '').trim().replace(/\/+$/, '');
+  if (!value) return '';
+  // URL Odoo sering diisi tanpa skema (mis. `namlah.lokal.or.id`); tanpa
+  // https:// `fetch` melempar "Invalid URL" sehingga mode luring tidak jalan.
+  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
 }
 
 function isProxyPath(pathname) {
   return PROXY_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+// ---------------------------------------------------------------------------
+// LiveHub — push WebSocket (tanpa polling) untuk halaman publik.
+//
+// Satu instance Durable Object per channel (`project:<id>`, `community`).
+// Saat pengurus menyimpan RAB/milestone/kabar, Worker memanggil `/broadcast`
+// dan DO meneruskan payload ke semua donatur yang sedang membuka halaman.
+// Bila salinan terakhir tersedia, pengunjung baru langsung menerimanya ketika
+// tersambung, jadi tidak perlu memuat ulang berkala.
+// ---------------------------------------------------------------------------
+export class LiveHub {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const channel = liveChannel(url.searchParams.get('channel'), 'community');
+
+    if (url.pathname === '/broadcast') {
+      const body = await request.text();
+      await this.state.storage.put(`last:${channel}`, body);
+      let sent = 0;
+      for (const socket of this.state.getWebSockets(channel)) {
+        try {
+          socket.send(body);
+          sent += 1;
+        } catch {
+          /* socket sudah tertutup */
+        }
+      }
+      return jsonBody({ ok: true, channel, sent });
+    }
+
+    if (url.pathname === '/last') {
+      const body = await this.state.storage.get(`last:${channel}`);
+      return jsonBody({ channel, payload: body || null });
+    }
+
+    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+      return problem(426, 'upgrade_required', 'LiveHub hanya melayani WebSocket.');
+    }
+
+    const pair = new WebSocketPair();
+    this.state.acceptWebSocket(pair[1], [channel]);
+    try {
+      pair[1].send(JSON.stringify({ type: 'hello', channel, at: new Date().toISOString() }));
+      const last = await this.state.storage.get(`last:${channel}`);
+      if (last) pair[1].send(last);
+    } catch {
+      /* klien langsung menutup koneksi */
+    }
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  async webSocketMessage(socket, message) {
+    if (message === 'ping' || message === '{"type":"ping"}') {
+      try {
+        socket.send('pong');
+      } catch {
+        /* abaikan */
+      }
+    }
+  }
+
+  async webSocketClose(socket, code, reason) {
+    try {
+      socket.close(code || 1000, reason || '');
+    } catch {
+      /* sudah tertutup */
+    }
+  }
+}
+
+/** Nama channel aman: huruf kecil, angka, titik dua, garis. */
+function liveChannel(value, fallback = 'community') {
+  const clean = String(value || '').trim().toLowerCase().replace(/[^a-z0-9:_-]/g, '');
+  return clean.slice(0, 64) || fallback;
+}
+
+/** Kirim satu event ke semua pendengar channel (diam bila binding belum ada). */
+async function broadcastLive(env, channel, payload) {
+  if (!env.LIVE) return;
+  try {
+    const stub = env.LIVE.get(env.LIVE.idFromName(liveChannel(channel)));
+    await stub.fetch(`https://livehub/broadcast?channel=${encodeURIComponent(liveChannel(channel))}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    /* live bersifat pelengkap: jangan gagalkan penyimpanan data */
+  }
+}
+
+/// WebSocket murni ke LiveHub D1 (fallback saat Odoo mati).
+async function handlePublicLive(request, env, url) {
+  if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+    return problem(426, 'upgrade_required', 'Endpoint live hanya melayani WebSocket.');
+  }
+  if (!env.LIVE) return problem(503, 'live_unavailable', 'Binding LiveHub belum dipasang.');
+  const channel = liveChannel(url.searchParams.get('channel'), 'projects');
+  const stub = env.LIVE.get(env.LIVE.idFromName(channel));
+  const target = `https://livehub/ws?channel=${encodeURIComponent(channel)}`;
+  return stub.fetch(target, { headers: request.headers });
+}
+
+async function odooSettingsOrigin(env) {
+  const settings = await loadSettings(env);
+  return normalizeOrigin(settings['odoo.url'] || env.ODOO_URL || env.SARANG_ODOO_URL || DEFAULT_ODOO_URL);
+}
+
+/** Cek cepat apakah server Odoo menyala (timeout pendek, tidak pernah throw). */
+async function odooReachable(env) {
+  const origin = await odooSettingsOrigin(env);
+  if (!origin) return false;
+  try {
+    const response = await fetch(`${origin}/web/login`, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(2000),
+    });
+    return response.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+/** Status live komunitas: Odoo menyala atau mode salinan D1. */
+async function handleCommunityStatus(request, env) {
+  const online = await odooReachable(env);
+  let posts = [];
+  try {
+    posts = await publicCommunityItems(env);
+  } catch {
+    posts = [];
+  }
+  // Ruang LiveKit bisa diatur pengurus lewat tabel settings (`livekit.url`)
+  // atau variabel Worker LIVEKIT_URL; tidak perlu kredensial di peramban.
+  let livekitUrl = String(env.LIVEKIT_URL || '').trim();
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'livekit.url'").first();
+    if (row && row.value) livekitUrl = String(row.value).trim();
+  } catch {
+    /* pakai nilai env bila tabel belum siap */
+  }
+  return corsJsonBody(
+    {
+      odoo_online: online,
+      source: online ? 'odoo' : 'd1',
+      discuss_path: online ? '/web' : null,
+      livekit_url: livekitUrl,
+      livekit_path: '/api/community/livekit',
+      ws_path: '/api/community/live',
+      generated_at: new Date().toISOString(),
+      posts,
+    },
+    200,
+    'no-store',
+  );
+}
+
+/** WebSocket komunitas: relay Odoo bila hidup, LiveHub D1 bila mati. */
+function livekitRoomName(value) {
+  const clean = String(value || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  return clean.slice(0, 64) || 'canapena-community';
+}
+
+/** Buat token akses LiveKit (JWT HS256) di sisi server — kunci tidak keluar. */
+async function signLivekitToken(env, { room, identity, name }) {
+  const apiKey = String(env.LIVEKIT_API_KEY || '').trim();
+  const apiSecret = String(env.LIVEKIT_API_SECRET || '').trim();
+  if (!apiKey || !apiSecret) throw new Error('LiveKit belum dikonfigurasi (LIVEKIT_API_KEY/SECRET).');
+
+  const toBase64Url = (bytes) => {
+    let binary = '';
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    for (let i = 0; i < arr.length; i += 1) binary += String.fromCharCode(arr[i]);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const encodeJson = (value) => toBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const payload = {
+    iss: apiKey,
+    sub: identity,
+    iat: now,
+    nbf: now,
+    exp: now + 6 * 60 * 60,
+    video: {
+      room,
+      roomJoin: true,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+    },
+  };
+  if (name) payload.name = name;
+
+  const signingInput = `${encodeJson(header)}.${encodeJson(payload)}`;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(apiSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
+  return `${signingInput}.${toBase64Url(signature)}`;
+}
+
+async function handleLivekitToken(request, env, url) {
+  try { await ensureSchema(env); } catch { /* abaikan */ }
+  const room = livekitRoomName(url.searchParams.get('room'));
+  const requestedIdentity = String(url.searchParams.get('identity') || '').trim();
+  const requestedName = String(url.searchParams.get('name') || '').trim();
+
+  let identity = requestedIdentity;
+  let displayName = requestedName;
+  try {
+    const session = await currentSession(request, env);
+    if (session && session.login) {
+      identity = `user-${session.login}`;
+      if (!displayName) displayName = session.name || session.login;
+    }
+  } catch {
+    /* tamu anonim */
+  }
+  if (!identity) identity = `guest-${crypto.randomUUID().slice(0, 8)}`;
+  identity = identity.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!identity) identity = `guest-${crypto.randomUUID().slice(0, 8)}`;
+
+  const serverUrl = String(env.LIVEKIT_URL || '').trim();
+  if (!serverUrl) {
+    return problem(503, 'livekit_unconfigured', 'LIVEKIT_URL belum diisi di Worker.');
+  }
+
+  let token;
+  try {
+    token = await signLivekitToken(env, { room, identity, name: displayName });
+  } catch (error) {
+    return problem(503, 'livekit_unconfigured', String(error?.message || error));
+  }
+
+  return corsJsonBody(
+    {
+      server_url: serverUrl,
+      token,
+      room,
+      identity,
+      expires_in: 6 * 60 * 60,
+    },
+    200,
+    'no-store',
+  );
+}
+
+async function handleCommunityLive(request, env, url) {
+  if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
+    return problem(426, 'upgrade_required', 'Endpoint live hanya melayani WebSocket.');
+  }
+  // Kanal push post komunitas (salinan D1) selalu lewat LiveHub, bukan
+  // proxy Odoo — proxy Odoo (/websocket) hanya untuk iframe Discuss.
+  if (!env.LIVE) return problem(503, 'live_unavailable', 'Binding LiveHub belum dipasang.');
+  const stub = env.LIVE.get(env.LIVE.idFromName('community'));
+  return stub.fetch('https://livehub/ws?channel=community', { headers: request.headers });
 }
 
 /** Cookie Odoo sering membawa Domain=lokal.or.id; buang agar berlaku di host situs. */
@@ -319,7 +591,7 @@ async function ensureSchema(env) {
     'odoo.session': '',
     'odoo.connected': '0',
     'odoo.uid': '',
-    'auth.role': 'semut',
+    'auth.role': 'admin',
     'sync.auto': '0',
     'sync.last_at': '0',
     'sync.last_status': 'belum',
@@ -423,7 +695,15 @@ function setSetting(env, key, value) {
 }
 
 async function sarangApiCall(env, settings, path, method = 'GET', body = null, extraHeaders = {}) {
-  const base = String(settings['sarang.api.url'] || '').replace(/\/$/, '');
+  const base = String(
+    settings['sarang.api.url'] ||
+      settings['odoo.url'] ||
+      env.SARANG_API_URL ||
+      env.SARANG_ODOO_URL ||
+      env.ODOO_URL ||
+      DEFAULT_ODOO_URL ||
+      '',
+  ).replace(/\/$/, '');
   if (!base) throw new Error('URL Sarang API belum diisi.');
   const token = settings['sarang.api.token'];
   const headers = { accept: 'application/json', ...extraHeaders };
@@ -1945,6 +2225,13 @@ async function handleRecords(request, env, url) {
     }
     if (collection === 'survey') await syncSurveyQueue(env, row);
     if (collection === 'validasi') await syncSurveyDecision(env, row);
+    if (collection === 'komunitas') {
+      try {
+        await broadcastLive(env, 'community', { type: 'community', posts: await publicCommunityItems(env) });
+      } catch {
+        /* live pelengkap */
+      }
+    }
     return jsonBody({ record: recordFromRow(row) });
   }
 
@@ -2058,6 +2345,36 @@ function corsPreflight() {
   });
 }
 
+/// Bentuk data proyek yang dipakai situs publik: ringkasan donasi plus
+/// rencana kerja (RAB, milestone, misi) dan kabar terbaru dari pengurus.
+function publicProjectItem(row, fallbackColony) {
+  const data = recordData(row);
+  return {
+    id: row.id,
+    slug: data.slug || row.id,
+    title: data.title || '',
+    description: data.description || '',
+    project_type: data.project_type || '',
+    colony_code: data.colony_code || fallbackColony || '',
+    template_id: data.template_id || null,
+    odoo_project_id: data.odoo_project_id || null,
+    budget_total: Number(data.budget_total || 0),
+    funding_target: Number(data.funding_target || 0),
+    funding_raised: Number(data.funding_raised || 0),
+    rab: Array.isArray(data.rab_json) ? data.rab_json : [],
+    tasks: Array.isArray(data.tasks) ? data.tasks : [],
+    missions: Array.isArray(data.missions) ? data.missions : (Array.isArray(data.tasks) ? data.tasks : []),
+    milestones: Array.isArray(data.milestones) ? data.milestones : [],
+    updates: Array.isArray(data.updates) ? data.updates : [],
+    start_date: data.start_date || null,
+    end_date: data.end_date || null,
+    status: data.status || '',
+    cover_image_url: data.cover_image_url || '',
+    published_at: data.published_at || null,
+    updated_at: row.updated_at || null,
+  };
+}
+
 async function handlePublicWebsiteProjects(request, env, domain) {
   try { await ensureSchema(env); } catch { /* ignore */ }
   const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
@@ -2069,11 +2386,15 @@ async function handlePublicWebsiteProjects(request, env, domain) {
     ).bind(host, colony).first();
   } catch { website = null; }
 
-  let sql = "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND json_extract(data, '$.is_published') = 1 AND json_extract(data, '$.template_id') IS NOT NULL AND json_extract(data, '$.template_id') != ''";
+  // Program buatan ratu/admin (tanpa template Odoo) juga harus tampil di
+  // situs publik selama sudah dipublikasikan.
+  let sql = "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND json_extract(data, '$.is_published') = 1";
   const binds = [];
   if (website) {
-    sql += " AND json_extract(data, '$.website_id') = ?";
-    binds.push(website.id);
+    // Program yang dibuat pengurus dari aplikasi belum tentu punya
+    // website_id; selama koloninya sama, tetap tampil di situs ini.
+    sql += " AND (json_extract(data, '$.website_id') = ? OR (COALESCE(json_extract(data, '$.website_id'), '') = '' AND lower(COALESCE(json_extract(data, '$.colony_code'), '')) = ?))";
+    binds.push(website.id, colony);
   } else {
     sql += " AND lower(json_extract(data, '$.colony_code')) = ?";
     binds.push(colony);
@@ -2084,30 +2405,128 @@ async function handlePublicWebsiteProjects(request, env, domain) {
     rows = binds.length ? await env.DB.prepare(sql).bind(...binds).all() : await env.DB.prepare(sql).all();
   } catch { rows = { results: [] }; }
 
-  const items = (rows.results || []).map((row) => {
+  const items = (rows.results || []).map((row) => publicProjectItem(row, colony));
+  return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+
+/// Detail satu proyek publik — dipakai halaman program untuk memuat ulang
+/// RAB, milestone, dan kabar terbaru tanpa memuat seluruh daftar program.
+async function handlePublicWebsiteProjectDetail(request, env, domain, projectId) {
+  try { await ensureSchema(env); } catch { /* ignore */ }
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+  let website = null;
+  try {
+    website = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'website' AND deleted = 0 AND (lower(json_extract(data, '$.domain')) = ? OR lower(json_extract(data, '$.colony_code')) = ?) LIMIT 1",
+    ).bind(host, colony).first();
+  } catch { website = null; }
+
+  let row = null;
+  try {
+    row = await env.DB.prepare(
+      "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 " +
+      "AND (id = ? OR json_extract(data, '$.slug') = ?) AND json_extract(data, '$.is_published') = 1 LIMIT 1",
+    ).bind(projectId, projectId).first();
+  } catch { row = null; }
+  if (!row) return corsJsonBody({ detail: 'Program tidak ditemukan.' }, 404, 'no-store');
+
+  const data = recordData(row);
+  const itemColony = String(data.colony_code || '').toLowerCase();
+  const websiteId = String(data.website_id || '');
+  const belongs = website
+    ? websiteId === String(website.id) || (!websiteId && (!colony || !itemColony || itemColony === colony))
+    : !colony || !itemColony || itemColony === colony;
+  if (!belongs) return corsJsonBody({ detail: 'Program bukan milik situs ini.' }, 403, 'no-store');
+
+  return corsJsonBody(
+    { website: website ? recordFromRow(website) : null, item: publicProjectItem(row, colony), generated_at: new Date().toISOString() },
+    200,
+    'public, max-age=15',
+  );
+}
+
+/// Kabar komunitas yang tersimpan di D1 — dipakai saat Odoo mati.
+async function publicCommunityItems(env, limit = 60) {
+  const rows = await env.DB.prepare(
+    "SELECT * FROM records WHERE collection = 'komunitas' AND deleted = 0 ORDER BY updated_at DESC LIMIT ?",
+  ).bind(limit).all();
+  return (rows.results || []).map((row) => {
     const data = recordData(row);
-    const rab = Array.isArray(data.rab_json) ? data.rab_json : [];
     return {
       id: row.id,
-      slug: data.slug || row.id,
-      title: data.title || '',
-      description: data.description || '',
-      project_type: data.project_type || '',
-      colony_code: data.colony_code || colony,
-      template_id: data.template_id || null,
-      odoo_project_id: data.odoo_project_id || null,
-      budget_total: Number(data.budget_total || 0),
-      funding_target: Number(data.funding_target || 0),
-      funding_raised: Number(data.funding_raised || 0),
-      rab,
-      tasks: Array.isArray(data.tasks) ? data.tasks : [],
-      missions: Array.isArray(data.missions) ? data.missions : (Array.isArray(data.tasks) ? data.tasks : []),
-      milestones: Array.isArray(data.milestones) ? data.milestones : [],
-      cover_image_url: data.cover_image_url || '',
-      published_at: data.published_at || null,
+      title: String(data.name || '').trim(),
+      body: String(data.description || data.detail || '').trim(),
+      author: String(data.author || data.user || '').trim(),
+      status: String(data.status || '').trim(),
+      updated: data.updated || new Date(row.updated_at || Date.now()).toISOString(),
+      updated_at: row.updated_at || null,
     };
   });
-  return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+}
+
+async function handlePublicCommunity(request, env, domain) {
+  try { await ensureSchema(env); } catch { /* ignore */ }
+  let items = [];
+  try {
+    items = await publicCommunityItems(env);
+  } catch {
+    items = [];
+  }
+  return corsJsonBody({ items, generated_at: new Date().toISOString() }, 200, 'public, max-age=15');
+}
+
+/// Konfirmasi donasi publik — donatur memilih pos anggaran (RAB) / tugas,
+/// pengurus memverifikasi transfer lalu mencatatnya ke Odoo.
+async function handlePublicDonationIntent(request, env, domain) {
+  if (request.method === 'OPTIONS') return corsPreflight();
+  if (request.method !== 'POST') return corsJsonBody({ detail: 'Metode tidak didukung.' }, 405, 'no-store');
+  let body;
+  try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+  const data = (body && typeof body.data === 'object' && !Array.isArray(body.data)) ? body.data : body;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return problem(400, 'invalid_data', 'Data harus berupa objek.');
+
+  const projectId = String(data.project_id || '').trim();
+  const budgetLine = String(data.budget_line || '').trim().slice(0, 160);
+  const task = String(data.task || '').trim().slice(0, 160);
+  const amount = Number(data.amount || 0);
+  const donorName = String(data.donor_name || '').trim().slice(0, 120);
+  const phone = String(data.phone || '').trim().slice(0, 60);
+  const note = String(data.note || '').trim().slice(0, 400);
+
+  if (!projectId) return problem(400, 'missing_project', 'Program wajib dipilih.');
+  if (!donorName) return problem(400, 'missing_donor', 'Nama donatur wajib diisi.');
+  if (!Number.isFinite(amount) || amount <= 0) return problem(400, 'invalid_amount', 'Nominal donasi harus lebih dari 0.');
+
+  let projectRow = null;
+  try {
+    projectRow = await env.DB.prepare(
+      "SELECT id FROM records WHERE collection = 'project_activity' AND deleted = 0 AND id = ? AND json_extract(data, '$.is_published') = 1",
+    ).bind(projectId).first();
+  } catch { projectRow = null; }
+  if (!projectRow) return problem(404, 'project_not_found', 'Program tidak ditemukan atau belum dipublikasikan.');
+
+  const record = {
+    project_id: projectId,
+    budget_line: budgetLine,
+    task,
+    amount,
+    donor_name: donorName,
+    phone,
+    note,
+    status: 'pending',
+    created_at: new Date().toISOString(),
+  };
+  const serialized = JSON.stringify(record);
+  if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
+
+  let saved;
+  try {
+    saved = await writeRecord(env, { collection: 'donation_intent', data: record });
+  } catch (error) {
+    return problem(500, 'save_failed', String(error?.message || error));
+  }
+  return corsJsonBody({ ok: true, id: saved.id, status: 'pending' }, 200, 'no-store');
 }
 
 async function handlePublicWebsiteArticles(request, env, domain) {
@@ -2721,6 +3140,12 @@ async function handleProjectActivities(request, env, url) {
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     const row = await writeRecord(env, { id: body?.id, collection: 'project_activity', data });
+    if (data.is_published) {
+      await broadcastLive(env, `project:${row.id}`, {
+        type: 'project',
+        item: publicProjectItem(row, String(data.colony_code || '')),
+      });
+    }
     return jsonBody({ record: recordFromRow(row) });
   }
 
@@ -2743,6 +3168,12 @@ async function handleProjectActivityItem(request, env, id, action) {
     data.is_published = action === 'publish';
     if (action === 'publish' && !data.published_at) data.published_at = new Date().toISOString();
     const row = await writeRecord(env, { id, collection: 'project_activity', data });
+    if (data.is_published) {
+      await broadcastLive(env, `project:${id}`, {
+        type: 'project',
+        item: publicProjectItem(row, String(data.colony_code || '')),
+      });
+    }
     return jsonBody({ record: recordFromRow(row) });
   }
 
@@ -2766,12 +3197,19 @@ async function handleProjectActivityItem(request, env, id, action) {
     const serialized = JSON.stringify(data);
     if (new TextEncoder().encode(serialized).length > MAX_PAYLOAD_BYTES) return problem(413, 'payload_too_large', 'Data melebihi 48 KB.');
     const row = await writeRecord(env, { id, collection: 'project_activity', data });
+    if (data.is_published) {
+      await broadcastLive(env, `project:${id}`, {
+        type: 'project',
+        item: publicProjectItem(row, String(data.colony_code || '')),
+      });
+    }
     return jsonBody({ record: recordFromRow(row) });
   }
 
   if (request.method === 'DELETE') {
     if (session.role !== 'ratu' && session.role !== 'admin') return problem(403, 'forbidden', 'Hanya ratu/admin.');
     await removeRecord(env, record);
+    await broadcastLive(env, `project:${id}`, { type: 'project-removed', id });
     return jsonBody({ ok: true });
   }
 
@@ -3605,6 +4043,14 @@ async function proxy(request, env, url) {
     return problem(500, 'bad_origin', `SARANG_API_ORIGIN tidak valid: ${error}`);
   }
 
+  if ((request.headers.get('Upgrade') || '').toLowerCase() === 'websocket') {
+    try {
+      return await proxyWebSocketToOrigin(request, target);
+    } catch (error) {
+      return problem(502, 'websocket_upstream_failed', String(error));
+    }
+  }
+
   const headers = new Headers(request.headers);
   headers.delete('host');
 
@@ -3638,6 +4084,51 @@ async function proxy(request, env, url) {
   }
 
   return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+}
+
+/** Teruskan WebSocket klien ke origin Odoo (dipakai Discuss & LiveKit signaling). */
+async function proxyWebSocketToOrigin(request, target) {
+  const headers = new Headers();
+  headers.set('Upgrade', 'websocket');
+  headers.set('Connection', 'Upgrade');
+  headers.set('Host', target.host);
+  headers.set('Origin', target.origin);
+  const cookie = request.headers.get('cookie');
+  if (cookie) headers.set('cookie', cookie);
+  const protocol = request.headers.get('sec-websocket-protocol');
+  if (protocol) headers.set('sec-websocket-protocol', protocol);
+  // Teruskan header WS standar agar origin Odoo menerima handshake.
+  for (const name of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions']) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+
+  const upstream = await fetch(target, { headers });
+  const upstreamSocket = upstream.webSocket;
+  if (!upstreamSocket) throw new Error(`Odoo menolak WebSocket (HTTP ${upstream.status}).`);
+
+  const pair = new WebSocketPair();
+  const client = pair[0];
+  const server = pair[1];
+  server.accept();
+  upstreamSocket.accept();
+
+  const closeBoth = (code, reason) => {
+    try { upstreamSocket.close(code || 1000, reason || ''); } catch { /* sudah tutup */ }
+    try { server.close(code || 1000, reason || ''); } catch { /* sudah tutup */ }
+  };
+  server.addEventListener('message', (event) => {
+    try { upstreamSocket.send(event.data); } catch { closeBoth(1011, 'relay'); }
+  });
+  upstreamSocket.addEventListener('message', (event) => {
+    try { server.send(event.data); } catch { closeBoth(1011, 'relay'); }
+  });
+  server.addEventListener('close', (event) => closeBoth(event.code, event.reason));
+  upstreamSocket.addEventListener('close', (event) => closeBoth(event.code, event.reason));
+  server.addEventListener('error', () => closeBoth(1011, 'client error'));
+  upstreamSocket.addEventListener('error', () => closeBoth(1011, 'upstream error'));
+
+  return new Response(null, { status: 101, webSocket: client });
 }
 
 // ---------------------------------------------------------------------------
@@ -4118,6 +4609,11 @@ async function handleTheater(request, url, env) {
 async function handleRequest(request, env, ctx) {
     const url = new URL(request.url);
 
+    // Sisa rute Sign in with Freebuff tidak lagi dilayani.
+    if (url.pathname.startsWith('/auth/freebuff/')) {
+      return problem(410, 'freebuff_auth_removed', 'Login Freebuff tidak dipakai lagi. Masuk lewat /api/auth/login.');
+    }
+
     const theaterResponse = await handleTheater(request, url, env);
     if (theaterResponse) return theaterResponse;
 
@@ -4138,6 +4634,17 @@ async function handleRequest(request, env, ctx) {
       });
     }
 
+    if (url.pathname === '/api/public/live') return handlePublicLive(request, env, url);
+    if (url.pathname === '/api/community/status') return handleCommunityStatus(request, env);
+    if (url.pathname === '/api/community/live') return handleCommunityLive(request, env, url);
+    if (url.pathname === '/api/community/livekit/token' || url.pathname === '/api/livekit/token') {
+      return handleLivekitToken(request, env, url);
+    }
+
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/community')) {
+      const rest = url.pathname.slice('/api/public/websites/'.length, -'/community'.length);
+      return handlePublicCommunity(request, env, decodeURIComponent(rest));
+    }
     if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/articles')) {
       const rest = url.pathname.slice('/api/public/websites/'.length, -'/articles'.length);
       return handlePublicWebsiteArticles(request, env, decodeURIComponent(rest));
@@ -4146,9 +4653,29 @@ async function handleRequest(request, env, ctx) {
       const rest = url.pathname.slice('/api/public/websites/'.length, -'/gallery'.length);
       return handlePublicWebsiteGallery(request, env, decodeURIComponent(rest));
     }
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.includes('/projects/')) {
+      const rest = url.pathname.slice('/api/public/websites/'.length);
+      const marker = rest.lastIndexOf('/projects/');
+      if (marker > 0) {
+        const domainPart = rest.slice(0, marker);
+        const projectPart = rest.slice(marker + '/projects/'.length);
+        if (domainPart && projectPart && !projectPart.includes('/')) {
+          return handlePublicWebsiteProjectDetail(request, env, decodeURIComponent(domainPart), decodeURIComponent(projectPart));
+        }
+      }
+    }
     if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/projects')) {
       const rest = url.pathname.slice('/api/public/websites/'.length, -'/projects'.length);
       return handlePublicWebsiteProjects(request, env, decodeURIComponent(rest));
+    }
+
+    if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/donation-intents')) {
+      if (request.method === 'OPTIONS') return corsPreflight();
+      if (request.method === 'POST') {
+        const rest = url.pathname.slice('/api/public/websites/'.length, -'/donation-intents'.length);
+        return handlePublicDonationIntent(request, env, decodeURIComponent(rest));
+      }
+      return corsJsonBody({ detail: 'Metode tidak didukung.' }, 405, 'no-store');
     }
 
     if (url.pathname.startsWith('/api/public/websites/') && url.pathname.endsWith('/donations')) {
@@ -4179,8 +4706,11 @@ async function handleRequest(request, env, ctx) {
           if (token) await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token.trim()).run();
           return jsonBody({ ok: true });
         }
-        if (url.pathname === '/api/freebuff/session' && request.method === 'GET') return handleFreebuffSession(request, env);
-        if (url.pathname === '/api/freebuff/register' && request.method === 'POST') return handleFreebuffRegister(request, env);
+        // Rute sesi/registrasi Freebuff sudah tidak dilayani setelah migrasi
+        // keluar dari Freebuff Sites; klien lama diberi 410 agar jelas.
+        if (url.pathname === '/api/freebuff/session' || url.pathname === '/api/freebuff/register') {
+          return problem(410, 'freebuff_auth_removed', 'Login Freebuff tidak dipakai lagi. Masuk lewat /api/auth/login.');
+        }
         if (url.pathname === '/api/freebuff/wallet') {
           if (request.method === 'OPTIONS') return corsPreflight();
           if (request.method === 'GET') return handleFreebuffWallet(request, env);
@@ -4343,57 +4873,41 @@ async function handleRequest(request, env, ctx) {
     return env.ASSETS.fetch(request);
 }
 
-let __auth; let __app;
-function __setup(env) {
-  if (!env || !env.FREEBUFF_CLIENT_ID || !env.APP_ORIGIN) return null;
-  __auth ??= createFreebuffAuth({ clientId: env.FREEBUFF_CLIENT_ID, issuer: env.FREEBUFF_ISSUER, baseUrl: env.APP_ORIGIN });
-  const signedIn = __auth;
-  __app ??= signedIn.wrap(async (request, env, ctx) => handleRequest(request, env, ctx));
-  return __app;
-}
 export default {
   fetch(request, env, ctx) {
-    const app = __setup(env);
-    if (!app) return handleRequest(request, env, ctx);
-    return app(request, env, ctx);
+    return handleRequest(request, env, ctx);
   },
 };
 
 // ---------------------------------------------------------------------------
-// Freebuff auth (Sign in with Freebuff) — koloni registration
+// Identitas pemilik e-wallet
 // ---------------------------------------------------------------------------
 
-function getFreebuffAuth(env) {
-  if (!env || !env.FREEBUFF_CLIENT_ID || !env.APP_ORIGIN) return null;
-  if (!__auth) {
-    __auth = createFreebuffAuth({ clientId: env.FREEBUFF_CLIENT_ID, issuer: env.FREEBUFF_ISSUER, baseUrl: env.APP_ORIGIN });
+/**
+ * Sumber identitas `/api/freebuff/wallet*` setelah keluar dari Freebuff Sites.
+ *
+ * Urutan: service token antar-aplikasi (webapp Sarang) lalu sesi internal
+ * (`/api/auth/login`). Pengguna sesi internal memakai sub `local:<login>`
+ * karena tidak ada lagi klaim `sub` dari Freebuff.
+ */
+async function walletUser(request, env) {
+  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
+  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
+  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
+    return {
+      sub: serviceSub,
+      name: request.headers.get('x-user-name') || '',
+      email: request.headers.get('x-user-email') || '',
+    };
   }
-  return __auth;
-}
-
-async function handleFreebuffSession(request, env) {
-  const auth = getFreebuffAuth(env);
-  if (!auth) return problem(503, 'auth_not_configured', 'Freebuff auth belum dikonfigurasi.');
-  const user = await auth.getUser(request);
-  if (!user) return problem(401, 'unauthorized', 'Belum sign in.');
-  const row = await env.DB.prepare('SELECT sub, colony_code, semut_id, odoo_login FROM freebuff_users WHERE sub = ?').bind(user.sub).first();
-  return jsonBody(
-    { user, registered: !!row, colony_code: row?.colony_code || null, semut_id: row?.semut_id || null },
-  );
+  const session = await currentSession(request, env);
+  if (!session) return null;
+  return { sub: `local:${session.login}`, name: session.name || session.login, email: '' };
 }
 
 async function handleFreebuffWallet(request, env) {
-  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
-  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
-  let user = null;
-  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
-    user = { sub: serviceSub, name: request.headers.get('x-user-name') || '', email: request.headers.get('x-user-email') || '' };
-  } else {
-    const auth = getFreebuffAuth(env);
-    if (!auth) return corsJsonBody({ detail: 'Freebuff auth belum dikonfigurasi.' }, 503, 'no-store');
-    user = await auth.getUser(request);
-    if (!user) return corsJsonBody({ detail: 'Belum sign in.' }, 401, 'no-store');
-  }
+  const user = await walletUser(request, env);
+  if (!user) return corsJsonBody({ detail: 'Belum masuk.' }, 401, 'no-store');
   const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'ewallet' AND deleted = 0 AND json_extract(data, '$.owner_sub') = ? LIMIT 1").bind(user.sub).all();
   const row = (rows.results || [])[0];
   const data = row ? recordData(row) : null;
@@ -4402,17 +4916,8 @@ async function handleFreebuffWallet(request, env) {
 }
 
 async function handleFreebuffWalletDebit(request, env) {
-  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
-  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
-  let user = null;
-  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
-    user = { sub: serviceSub, name: request.headers.get('x-user-name') || '', email: request.headers.get('x-user-email') || '' };
-  } else {
-    const auth = getFreebuffAuth(env);
-    if (!auth) return corsJsonBody({ detail: 'Freebuff auth belum dikonfigurasi.' }, 503, 'no-store');
-    user = await auth.getUser(request);
-    if (!user) return corsJsonBody({ detail: 'Belum sign in.' }, 401, 'no-store');
-  }
+  const user = await walletUser(request, env);
+  if (!user) return corsJsonBody({ detail: 'Belum masuk.' }, 401, 'no-store');
   let body;
   try { body = await request.json(); } catch { body = {}; }
   const amount = Number(body?.amount);
@@ -4474,130 +4979,6 @@ async function handleFreebuffWalletDebit(request, env) {
     await writeRecord(env, { id: row.id, collection: 'ewallet', data: { ...data, amount: balance, balance } });
     return corsJsonBody({ detail: `Odoo tidak dapat dihubungi: ${error.message}` }, 502, 'no-store');
   }
-}
-
-async function handleFreebuffRegister(request, env) {
-  let body;
-  try { body = await request.json(); } catch { body = {}; }
-  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
-  const isService = !!(serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && body?.sub);
-  let user = null;
-  if (isService) {
-    user = { sub: String(body.sub).trim(), name: String(body.name || '').trim(), email: String(body.email || '').trim(), picture: '' };
-  } else {
-    const auth = getFreebuffAuth(env);
-    if (!auth) return problem(503, 'auth_not_configured', 'Freebuff auth belum dikonfigurasi.');
-    user = await auth.getUser(request);
-    if (!user) return problem(401, 'unauthorized', 'Belum sign in.');
-    if (!isSameOriginRequest(request, env.APP_ORIGIN)) return new Response(null, { status: 403 });
-  }
-  const colonyCode = String(body?.colony_code || (isService ? 'CANAPENA' : '')).trim().toUpperCase();
-  if (!colonyCode) return problem(422, 'validation_failed', 'colony_code wajib.');
-
-  const existing = await env.DB.prepare('SELECT * FROM freebuff_users WHERE sub = ?').bind(user.sub).first();
-  if (existing && existing.odoo_token) {
-    return jsonBody({ registered: true, colony_code: existing.colony_code, semut_id: existing.semut_id, token: existing.odoo_token });
-  }
-
-  const settings = await loadSettings(env);
-  const loginRes = await odooLogin(env, settings);
-  if (!loginRes.ok) return problem(503, 'odoo_unavailable', loginRes.message);
-
-  // validasi koloni (kode koloni disimpan lowercase di Odoo)
-  let depts;
-  try {
-    depts = await odooCall(env, settings, 'hr.department', 'search_read', [[['sarang_code', '=', colonyCode.toLowerCase()]], ['id', 'name']], { limit: 1 });
-  } catch (e) {
-    return problem(500, 'odoo_error', String(e));
-  }
-  if (!Array.isArray(depts) || !depts.length) return problem(404, 'colony_not_found', 'Koloni tidak ditemukan.');
-  const deptId = depts[0].id;
-
-  // cari group member (Odoo 20: group_ids + privilege_id)
-  let groupId = null;
-  try {
-    const groups = await odooCall(env, settings, 'res.groups', 'search', [[['name', '=', 'Semut (member)'], ['privilege_id.name', '=', 'Sarang Semut']]], { limit: 1 });
-    if (Array.isArray(groups) && groups.length) groupId = groups[0];
-  } catch { /* ignore */ }
-
-  const odooLoginName = user.email || `fb_${String(user.sub).slice(0, 12)}@sarang.local`;
-  const odooPassword = randomToken();
-  const sarangCode = `fb${String(user.sub).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`.toLowerCase();
-
-  // Cari user Odoo yang sudah ada agar registrasi ulang tidak membuat duplikat.
-  let userId = null;
-  try {
-    const existingUsers = await odooCall(env, settings, 'res.users', 'search_read', [[['login', '=', odooLoginName]], ['id']], { limit: 1 });
-    if (Array.isArray(existingUsers) && existingUsers.length) {
-      userId = existingUsers[0].id;
-      // Reset password agar token perangkat baru dapat diterbitkan.
-      await odooCall(env, settings, 'res.users', 'write', [[userId], { password: odooPassword }]);
-    } else {
-      const userData = { name: user.name || user.email || 'Semut Baru', login: odooLoginName, password: odooPassword };
-      if (groupId) userData.group_ids = [[6, 0, [groupId]]];
-      userId = await odooCall(env, settings, 'res.users', 'create', [userData]);
-    }
-  } catch (e) {
-    return problem(500, 'user_create_failed', String(e));
-  }
-
-  let empId = null;
-  try {
-    const existingEmployees = await odooCall(env, settings, 'hr.employee', 'search_read', [[['user_id', '=', userId]], ['id']], { limit: 1 });
-    if (Array.isArray(existingEmployees) && existingEmployees.length) {
-      empId = existingEmployees[0].id;
-    } else {
-      empId = await odooCall(env, settings, 'hr.employee', 'create', [{
-        name: user.name || 'Semut Baru',
-        department_id: deptId,
-        user_id: userId,
-        sarang_code: sarangCode,
-        sarang_role_code: 'member',
-      }]);
-    }
-  } catch (e) {
-    return problem(500, 'employee_create_failed', String(e));
-  }
-  // Buat membership pending agar Ratu koloni dapat memvalidasi/naikkan peran.
-  try {
-    const existingMemberships = await odooCall(env, settings, 'sarang.membership', 'search_read', [[['employee_id', '=', empId], ['department_id', '=', deptId]], ['id']], { limit: 1 });
-    if (!Array.isArray(existingMemberships) || !existingMemberships.length) {
-      await odooCall(env, settings, 'sarang.membership', 'create', [{
-        employee_id: empId,
-        department_id: deptId,
-        kind: 'member',
-        status: 'pending',
-        role_code: 'member',
-        approval_mode: 'steward',
-        fee_mode: 'free',
-      }]);
-    }
-  } catch (e) {
-    // tidak fatal: pengguna tetap terdaftar dengan akses dasar
-  }
-
-  // issue device token via Odoo /v1/auth/token
-  const origin = normalizeOrigin(settings['odoo.url'] || settings['sarang.api.url']);
-  let tokenJson = null;
-  try {
-    const resp = await fetchWithTimeout(`${origin}/v1/auth/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'Idempotency-Key': `freebuff-${Date.now()}-${Math.random().toString(36).slice(2)}` },
-      body: JSON.stringify({ identifier: odooLoginName, password: odooPassword, device_name: 'freebuff-web' }),
-    });
-    const text = await resp.text();
-    try { tokenJson = JSON.parse(text); } catch { tokenJson = null; }
-    if (!resp.ok) return problem(502, 'token_failed', (tokenJson && (tokenJson.detail || tokenJson.title)) || text || 'Gagal menerbitkan token.');
-  } catch (e) {
-    return problem(502, 'token_failed', String(e));
-  }
-
-  const semutId = `worker:${sarangCode}@${colonyCode.toLowerCase()}`;
-  await env.DB.prepare(
-    'INSERT OR REPLACE INTO freebuff_users (sub,email,name,picture,colony_code,semut_id,odoo_login,odoo_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-  ).bind(user.sub, user.email || null, user.name || null, user.picture || null, colonyCode, semutId, odooLoginName, tokenJson.token, Date.now(), Date.now()).run();
-
-  return jsonBody({ registered: true, colony_code: colonyCode, semut_id: semutId, token: tokenJson.token });
 }
 
 export {
@@ -5039,7 +5420,7 @@ async function syncDonationDomain(env, settings, report) {
   // --- Pull only (donations are created/acted via Odoo endpoints) ---
   try {
     const rows = await odooCall(env, settings, 'sarang.donation', 'search_read', [[['write_date', '>', watermark]]], {
-      fields: ['id', 'name', 'state', 'amount', 'donor_name', 'project_id', 'write_date'],
+      fields: ['id', 'name', 'state', 'amount_total', 'donor_name', 'project_id', 'write_date'],
       limit: 200,
       order: 'write_date asc',
     });
@@ -5048,7 +5429,7 @@ async function syncDonationDomain(env, settings, report) {
       await upsertOdooRecord(env, 'donasi', r.id, {
         name: r.name,
         state: r.state,
-        amount: r.amount || 0,
+        amount: r.amount_total || 0,
         donor_name: r.donor_name || '',
         project_id: proj[0] || null,
         project_name: proj[1] || '',

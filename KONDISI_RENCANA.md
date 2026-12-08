@@ -49,11 +49,14 @@ Draf status · 7 Desember 2026 · berdasarkan `rencana-sarang-semut.md` (v0.2) d
 | API Sarang di atas JSON-2 (JSON-RPC usang) | Worker masih memakai `/web/session/authenticate` + `/web/dataset/call_kw` (JSON-RPC) | ❌ Belum |
 | Token LiveKit diterbitkan Odoo berdasarkan keanggotaan | Belum diuji (token server tidak tersedia) | ❌ Belum |
 | Migrasi hak akses ke `ir.access` + uji isolasi antar koloni | Belum | ❌ Belum |
-| Deploy ke Freebuff Sites (D1 binding) | Site `cc04b5a6-...` production published, binding `DB` terpasang, secret `CANAPENA_SERVICE_TOKEN` ada | ✅ Terpenuhi |
-| Domain kustom | `canapena.lokal.or.id` live via proxy | ✅ Terpenuhi |
+| Deploy | Worker Cloudflare `canapena` + D1 `canapena` di akun pemilik (7 Des 2026), aset dari `build/web` | ✅ Terpenuhi |
+| Domain kustom | `canapena.lokal.or.id` = Workers Custom Domain langsung ke Worker `canapena` (proxy Freebuff dilepas) | ✅ Terpenuhi |
+| Auth Freebuff | `@freebuff/auth` dilepas; login internal `/api/auth/login`; registrasi Freebuff dibalas 410 | ✅ Terpenuhi |
+| Migrasi data D1 lama | Menunggu kuota tulis akun Freebuff reset; skrip `scripts/migrate-d1-canapena.mjs` siap | ❌ Belum |
 
 ## 7. Kendala aktif
-- Situs Freebuff saat ini ditangguhkan karena kuota tulis harian D1 habis (`dailyD1Writes` 20204/20000); reset `2026-12-08 00:00 UTC`. Verifikasi login/deploy end-to-end ditunda.
+- Situs Freebuff lama ditangguhkan karena kuota tulis harian D1 habis (`dailyD1Writes` 20204/20000); reset `2026-12-08 00:00 UTC`. Data cermin belum bisa diekspor sampai saat itu; situs produksi sekarang ada di Cloudflare.
+- Sinkron Odoo masih luring: `namlah.lokal.or.id` membalas HTTP 530.
 - Tidak ada sesi Freebuff Google nyata untuk uji registrasi auto-provision.
 - Token server LiveKit tidak tersedia; GPS nyata belum diuji di perangkat.
 - LokalMart belum dibangun.
