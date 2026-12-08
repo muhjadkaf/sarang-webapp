@@ -4270,7 +4270,7 @@ async function oidcConfig(env, requestUrl) {
   const issuer = String(env.OIDC_ISSUER || "").trim().replace(/\/$/, "");
   const clientId = String(env.OIDC_CLIENT_ID || "").trim();
   const clientSecret = String(env.OIDC_CLIENT_SECRET || "").trim();
-  if (!issuer || !clientId || !clientSecret) return null;
+  if (!issuer || !clientId) return null;
   const origin = new URL(requestUrl).origin;
   const discUrl = issuer + "/.well-known/openid-configuration";
   const disc = await (await fetch(discUrl, { headers: { accept: "application/json" } })).json();
@@ -4286,6 +4286,13 @@ async function oidcConfig(env, requestUrl) {
     name: String(env.OIDC_PROVIDER_NAME || "AuthAction").trim()
   };
 }
+async function pkcePair() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const verifier = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return { verifier, challenge };
+}
 async function handleOIDCLogin(request, env) {
   let cfg;
   try {
@@ -4293,16 +4300,19 @@ async function handleOIDCLogin(request, env) {
   } catch (e) {
     return htmlResponse(`<body style="font-family:system-ui;padding:24px"><h3>OIDC tidak dikonfigurasi</h3><pre>${String(e.message || e).replace(/</g, "&lt;")}</pre><p><a href="/">Kembali</a></p></body>`, 503);
   }
-  if (!cfg) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>OIDC/AuthAction belum dikonfigurasi</h3><p>Set secret: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET (opsional OIDC_PROVIDER_NAME).</p><p><a href="/">Kembali</a></p></body>`, 503);
+  if (!cfg) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>OIDC/AuthAction belum dikonfigurasi</h3><p>Set secret: OIDC_ISSUER, OIDC_CLIENT_ID (opsional OIDC_CLIENT_SECRET, OIDC_PROVIDER_NAME).</p><p><a href="/">Kembali</a></p></body>`, 503);
   const url = new URL(request.url);
   const next = url.searchParams.get("next") || "/";
-  const state = await signState(env, { provider: "oidc", next, ts: Date.now(), nonce: randomToken() });
+  const pkce = await pkcePair();
+  const state = await signState(env, { provider: "oidc", next, ts: Date.now(), nonce: randomToken(), cv: pkce.verifier });
   const auth = new URL(cfg.authUrl);
   auth.searchParams.set("client_id", cfg.clientId);
   auth.searchParams.set("redirect_uri", cfg.redirectUri);
   auth.searchParams.set("response_type", "code");
   auth.searchParams.set("scope", cfg.scope);
   auth.searchParams.set("state", state);
+  auth.searchParams.set("code_challenge", pkce.challenge);
+  auth.searchParams.set("code_challenge_method", "S256");
   return Response.redirect(auth.toString(), 302);
 }
 async function handleOIDCCallback(request, env) {
@@ -4320,10 +4330,13 @@ async function handleOIDCCallback(request, env) {
   const state = await verifyState(env, url.searchParams.get("state"));
   if (!code || !state || state.provider !== "oidc") return htmlResponse('<body style="font-family:system-ui;padding:24px">State OAuth tidak valid / kedaluwarsa. <a href="/">Kembali</a></body>', 400);
   try {
+    const tokenParams = { code, client_id: cfg.clientId, redirect_uri: cfg.redirectUri, grant_type: "authorization_code" };
+    if (cfg.clientSecret) tokenParams.client_secret = cfg.clientSecret;
+    if (state.cv) tokenParams.code_verifier = state.cv;
     const tokenRes = await fetch(cfg.tokenUrl, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", "accept": "application/json" },
-      body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: cfg.redirectUri, grant_type: "authorization_code" })
+      body: new URLSearchParams(tokenParams)
     });
     const tokenJson = await tokenRes.json().catch(() => ({}));
     const accessToken = tokenJson.access_token;
