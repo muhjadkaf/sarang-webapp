@@ -78,6 +78,15 @@ class AppState extends ChangeNotifier {
     await _refresh(quiet: true);
   }
 
+  /// Masuk memakai token sesi yang sudah diterbitkan server (Cloudflare Access/Gmail).
+  Future<void> loginWithToken(String token) async {
+    final t = token.trim();
+    if (t.isEmpty) throw Exception('Token kosong.');
+    await _store.saveToken(t);
+    _api.token = t;
+    await _refresh(quiet: true);
+  }
+
   Future<void> refresh({bool quiet = false}) => _refresh(quiet: quiet);
 
   Future<void> _refresh({bool quiet = false}) async {

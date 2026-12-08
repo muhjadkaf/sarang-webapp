@@ -1,8 +1,9 @@
+import 'dart:html' as html;
+
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../app.dart';
-import 'freebuff_register_screen.dart';
 import '../theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -19,6 +20,29 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _busy = false;
   bool _obscure = true;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _consumeCloudflareToken();
+  }
+
+  Future<void> _consumeCloudflareToken() async {
+    final uri = Uri.base;
+    final token = (uri.queryParameters['cf_token'] ?? '').trim();
+    if (token.isEmpty) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      await AppScope.of(context).loginWithToken(token);
+      // bersihkan query param
+      final clean = uri.removeFragment().replace(queryParameters: {});
+      html.window.history.replaceState(null, '', clean.toString());
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Gagal masuk via Cloudflare: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -49,10 +73,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _openFreebuff() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const FreebuffRegisterScreen()),
-    );
+  void _loginCloudflareGmail() {
+    final next = Uri.base.toString();
+    final url = '/auth/cloudflare/login?next=${Uri.encodeComponent('/')}';
+    html.window.location.assign(url);
   }
 
   @override
@@ -125,13 +149,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(height: 14),
                       OutlinedButton.icon(
-                        onPressed: _busy ? null : _openFreebuff,
-                        icon: const Icon(Icons.login),
-                        label: const Text('Daftar koloni via Freebuff (Google)'),
+                        onPressed: _busy ? null : _loginCloudflareGmail,
+                        icon: const Icon(Icons.mail_outline),
+                        label: const Text('Masuk / Daftar dengan Gmail (Cloudflare)'),
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'Admin bawaan Odoo: admin / admin. Saat Odoo offline, kredensial terakhir yang berhasil tetap berlaku.',
+                        'Masuk Gmail memakai Cloudflare Access: akun internal Odoo dibuat otomatis. Admin bawaan: admin / admin.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
                       ),
