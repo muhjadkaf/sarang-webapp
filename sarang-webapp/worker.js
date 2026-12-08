@@ -126,15 +126,17 @@ function jsonBody(data, status = 200) {
   });
 }
 
-function problem(status, code, detail) {
+function problem(status, code, detail, extraHeaders = {}) {
   return new Response(JSON.stringify({ status, code, detail }), {
     status,
-    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
 function normalizeOrigin(raw) {
-  return String(raw || '').trim().replace(/\/+$/, '');
+  const value = String(raw || '').trim().replace(/\/+$/, '');
+  if (!value) return '';
+  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
 }
 
 function isProxyPath(pathname) {
@@ -437,7 +439,14 @@ function setSetting(env, key, value) {
 }
 
 async function sarangApiCall(env, settings, path, method = 'GET', body = null, extraHeaders = {}) {
-  const base = String(settings['sarang.api.url'] || '').replace(/\/$/, '');
+  const base = normalizeOrigin(
+    settings['sarang.api.url'] ||
+      settings['odoo.url'] ||
+      env.SARANG_API_URL ||
+      env.SARANG_ODOO_URL ||
+      env.ODOO_URL ||
+      '',
+  );
   if (!base) throw new Error('URL Sarang API belum diisi.');
   const token = settings['sarang.api.token'];
   const headers = { accept: 'application/json', ...extraHeaders };
@@ -479,7 +488,7 @@ async function handleSarangToken(request, env) {
     if (result && result.refresh_token) await setSetting(env, 'sarang.api.refresh', result.refresh_token);
     return jsonBody({ ok: true, token: result && result.token ? result.token : null });
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -502,7 +511,7 @@ async function handleSarangNotifications(request, env, url) {
     const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -523,7 +532,7 @@ async function handleSarangProxy(request, env, url) {
     const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -834,7 +843,7 @@ async function handleAudit(request, env, url) {
     const result = await sarangApiCall(env, settings, target, 'GET', null, {});
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -3052,7 +3061,7 @@ async function handleSarangDonations(request, env, url) {
       const result = await sarangApiCall(env, settings, '/v1/donations', 'POST', body);
       return jsonBody(result);
     } catch (error) {
-      return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
     }
   }
 
@@ -3067,7 +3076,7 @@ async function handleSarangDonations(request, env, url) {
   try {
     result = await sarangApiCall(env, settings, path, 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
   const items = Array.isArray(result?.items) ? result.items : (Array.isArray(result) ? result : []);
   const filtered = (session.role === 'ratu' && myColony)
@@ -3093,7 +3102,7 @@ async function handleSarangDonationItem(request, env, id, action) {
     try {
       detail = await sarangApiCall(env, settings, `/v1/donations/${encodeURIComponent(id)}`, 'GET');
     } catch (error) {
-      return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
     }
     if (String(detail?.colony || '').toUpperCase() !== myColony) {
       return problem(403, 'forbidden', 'Donasi bukan dari koloni Anda.');
@@ -3114,7 +3123,7 @@ async function handleSarangDonationItem(request, env, id, action) {
     const result = await sarangApiCall(env, settings, path, method, body);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -3903,7 +3912,7 @@ async function handleTheater(request, url, env) {
         const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', body);
         return jsonBody(result);
       } catch (error) {
-        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
       }
     }
     return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
@@ -3918,7 +3927,7 @@ async function handleTheater(request, url, env) {
         const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', { ...body, live: false });
         return jsonBody(result);
       } catch (error) {
-        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
       }
     }
     return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
@@ -5127,7 +5136,7 @@ async function handleSarangDonationSummary(request, env, url) {
   try {
     result = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
   const items = Array.isArray(result?.items) ? result.items : [];
   const filtered = (session.role === 'ratu' && myColony)
@@ -5184,7 +5193,7 @@ async function handleSarangDonationReconcile(request, env, url) {
     donationResult = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
     projectResult = await sarangApiCall(env, settings, '/v1/public/projects', 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 
   const donations = Array.isArray(donationResult?.items) ? donationResult.items : [];
