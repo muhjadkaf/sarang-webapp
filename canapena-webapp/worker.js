@@ -104,17 +104,17 @@ function menusForRole(role) {
 // Utilitas HTTP
 // ---------------------------------------------------------------------------
 
-function jsonBody(data, status = 200) {
+function jsonBody(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
-function problem(status, code, detail) {
+function problem(status, code, detail, extraHeaders = {}) {
   return new Response(JSON.stringify({ status, code, detail }), {
     status,
-    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
@@ -695,7 +695,7 @@ function setSetting(env, key, value) {
 }
 
 async function sarangApiCall(env, settings, path, method = 'GET', body = null, extraHeaders = {}) {
-  const base = String(
+  const base = normalizeOrigin(
     settings['sarang.api.url'] ||
       settings['odoo.url'] ||
       env.SARANG_API_URL ||
@@ -703,7 +703,7 @@ async function sarangApiCall(env, settings, path, method = 'GET', body = null, e
       env.ODOO_URL ||
       DEFAULT_ODOO_URL ||
       '',
-  ).replace(/\/$/, '');
+  );
   if (!base) throw new Error('URL Sarang API belum diisi.');
   const token = settings['sarang.api.token'];
   const headers = { accept: 'application/json', ...extraHeaders };
@@ -724,6 +724,8 @@ async function sarangApiCall(env, settings, path, method = 'GET', body = null, e
     const err = new Error(`Sarang API ${method} ${path}: HTTP ${response.status}`);
     err.status = response.status;
     err.payload = payload;
+    const ra = response.headers.get('retry-after');
+    if (ra) err.retryAfter = ra;
     throw err;
   }
   return payload;
@@ -743,7 +745,7 @@ async function handleSarangToken(request, env) {
     if (result && result.refresh_token) await setSetting(env, 'sarang.api.refresh', result.refresh_token);
     return jsonBody({ ok: true, token: result && result.token ? result.token : null });
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -766,7 +768,7 @@ async function handleSarangNotifications(request, env, url) {
     const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -787,7 +789,7 @@ async function handleSarangProxy(request, env, url) {
     const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -1098,7 +1100,7 @@ async function handleAudit(request, env, url) {
     const result = await sarangApiCall(env, settings, target, 'GET', null, {});
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -2322,13 +2324,15 @@ function filterByWebsiteIds(items, allowed) {
   return items.filter((rec) => set.has(String(rec.data?.website_id || '')));
 }
 
-function corsJsonBody(data, status = 200, cache = 'public, max-age=60') {
+function corsJsonBody(data, status = 200, cache = 'public, max-age=60', extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': cache,
       'access-control-allow-origin': '*',
+      'access-control-expose-headers': 'retry-after',
+      ...extraHeaders,
     },
   });
 }
@@ -2338,8 +2342,9 @@ function corsPreflight() {
     status: 204,
     headers: {
       'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'POST, OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type, authorization, idempotency-key',
+      'access-control-expose-headers': 'retry-after',
       'access-control-max-age': '86400',
     },
   });
@@ -2375,6 +2380,48 @@ function publicProjectItem(row, fallbackColony) {
   };
 }
 
+async function sarangPublicProjectMap(env, colony = '') {
+  try {
+    const settings = await loadSettings(env);
+    const q = colony ? `?colony=${encodeURIComponent(colony)}` : '';
+    const result = await sarangApiCall(env, settings, `/v1/public/projects${q}`, 'GET');
+    const items = Array.isArray(result?.items) ? result.items : (Array.isArray(result) ? result : []);
+    const map = new Map();
+    for (const it of items) {
+      const id = Number(it?.id || 0);
+      if (Number.isInteger(id) && id > 0) map.set(id, it);
+    }
+    map._error = null;
+    return map;
+  } catch (e) {
+    const map = new Map();
+    map._error = String(e?.message || e).slice(0, 300);
+    return map;
+  }
+}
+
+function enrichPublicProjectItem(item, sarangMap) {
+  const oid = Number(item?.odoo_project_id || 0);
+  if (!Number.isInteger(oid) || oid <= 0) return { ...item, sarang_linked: false };
+  const sp = sarangMap.get(oid);
+  if (!sp) return { ...item, sarang_linked: true, sarang_sync: 'not_found' };
+  const fundingTarget = Number(sp.target ?? item.funding_target ?? 0);
+  const fundingRaised = Number(sp.raised ?? item.funding_raised ?? 0);
+  const percent = fundingTarget > 0 ? (fundingRaised / fundingTarget) * 100 : Number(sp.percent ?? item.percent ?? 0);
+  return {
+    ...item,
+    // Sarang Semut (Odoo) adalah sumber angka donasi/target saat proyek terhubung.
+    funding_target: fundingTarget,
+    funding_raised: fundingRaised,
+    budget_total: Number(item.budget_total || 0) || fundingTarget,
+    sarang_linked: true,
+    sarang_project_id: oid,
+    sarang_currency: sp.currency || item.currency || '',
+    sarang_percent: percent,
+    sarang_colony: sp.colony || item.colony_code || '',
+  };
+}
+
 async function handlePublicWebsiteProjects(request, env, domain) {
   try { await ensureSchema(env); } catch { /* ignore */ }
   const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
@@ -2405,8 +2452,50 @@ async function handlePublicWebsiteProjects(request, env, domain) {
     rows = binds.length ? await env.DB.prepare(sql).bind(...binds).all() : await env.DB.prepare(sql).all();
   } catch { rows = { results: [] }; }
 
-  const items = (rows.results || []).map((row) => publicProjectItem(row, colony));
-  return corsJsonBody({ website: website ? recordFromRow(website) : null, items });
+  const baseItems = (rows.results || []).map((row) => publicProjectItem(row, colony));
+  const sarangMap = await sarangPublicProjectMap(env, colony);
+  const items = baseItems.map((item) => enrichPublicProjectItem(item, sarangMap));
+
+  // Tambahkan proyek crowdfunding dari Sarang Semut (Odoo) yang belum ada di D1.
+  // Ini integrasi aditif: tidak mengurangi item D1, hanya melengkapi.
+  const linkedOdooIds = new Set(items.map((it) => Number(it.odoo_project_id || 0)).filter((n) => n > 0));
+  for (const [oid, sp] of sarangMap.entries()) {
+    if (linkedOdooIds.has(oid)) continue;
+    const target = Number(sp.target || 0);
+    const raised = Number(sp.raised || 0);
+    items.push({
+      id: `sarang-${oid}`,
+      slug: `sarang-${oid}`,
+      title: String(sp.title || `Program #${oid}`),
+      description: String(sp.description || ''),
+      project_type: 'odoo',
+      colony_code: String(sp.colony || colony || ''),
+      template_id: null,
+      odoo_project_id: oid,
+      budget_total: target,
+      funding_target: target,
+      funding_raised: raised,
+      rab: [],
+      tasks: [],
+      missions: [],
+      milestones: [],
+      updates: [],
+      start_date: null,
+      end_date: null,
+      status: 'published',
+      cover_image_url: '',
+      published_at: null,
+      updated_at: null,
+      sarang_linked: true,
+      sarang_project_id: oid,
+      sarang_currency: sp.currency || '',
+      sarang_percent: target > 0 ? (raised / target) * 100 : Number(sp.percent || 0),
+      sarang_colony: sp.colony || colony || '',
+      source: 'sarang_odoo',
+    });
+  }
+
+  return corsJsonBody({ website: website ? recordFromRow(website) : null, items, sarang_integrated: sarangMap.size > 0, sarang_project_count: sarangMap.size, sarang_error: sarangMap._error || null });
 }
 
 /// Detail satu proyek publik — dipakai halaman program untuk memuat ulang
@@ -2429,7 +2518,53 @@ async function handlePublicWebsiteProjectDetail(request, env, domain, projectId)
       "AND (id = ? OR json_extract(data, '$.slug') = ?) AND json_extract(data, '$.is_published') = 1 LIMIT 1",
     ).bind(projectId, projectId).first();
   } catch { row = null; }
-  if (!row) return corsJsonBody({ detail: 'Program tidak ditemukan.' }, 404, 'no-store');
+
+  // Fallback integrasi: proyek Sarang Semut (Odoo) yang belum punya record D1.
+  if (!row) {
+    const sarangId = String(projectId || '').startsWith('sarang-')
+      ? Number(String(projectId).slice('sarang-'.length))
+      : Number(projectId);
+    if (Number.isInteger(sarangId) && sarangId > 0) {
+      const sarangMap = await sarangPublicProjectMap(env, colony);
+      const sp = sarangMap.get(sarangId);
+      if (sp) {
+        const target = Number(sp.target || 0);
+        const raised = Number(sp.raised || 0);
+        const item = {
+          id: `sarang-${sarangId}`,
+          slug: `sarang-${sarangId}`,
+          title: String(sp.title || `Program #${sarangId}`),
+          description: String(sp.description || ''),
+          project_type: 'odoo',
+          colony_code: String(sp.colony || colony || ''),
+          template_id: null,
+          odoo_project_id: sarangId,
+          budget_total: target,
+          funding_target: target,
+          funding_raised: raised,
+          rab: [],
+          tasks: [],
+          missions: [],
+          milestones: [],
+          updates: [],
+          start_date: null,
+          end_date: null,
+          status: 'published',
+          cover_image_url: '',
+          published_at: null,
+          updated_at: null,
+          sarang_linked: true,
+          sarang_project_id: sarangId,
+          sarang_currency: sp.currency || '',
+          sarang_percent: target > 0 ? (raised / target) * 100 : Number(sp.percent || 0),
+          sarang_colony: sp.colony || colony || '',
+          source: 'sarang_odoo',
+        };
+        return corsJsonBody({ website: website ? recordFromRow(website) : null, item, generated_at: new Date().toISOString() }, 200, 'public, max-age=15');
+      }
+    }
+    return corsJsonBody({ detail: 'Program tidak ditemukan.' }, 404, 'no-store');
+  }
 
   const data = recordData(row);
   const itemColony = String(data.colony_code || '').toLowerCase();
@@ -2439,8 +2574,11 @@ async function handlePublicWebsiteProjectDetail(request, env, domain, projectId)
     : !colony || !itemColony || itemColony === colony;
   if (!belongs) return corsJsonBody({ detail: 'Program bukan milik situs ini.' }, 403, 'no-store');
 
+  const baseItem = publicProjectItem(row, colony);
+  const sarangMap = await sarangPublicProjectMap(env, colony || itemColony);
+  const item = enrichPublicProjectItem(baseItem, sarangMap);
   return corsJsonBody(
-    { website: website ? recordFromRow(website) : null, item: publicProjectItem(row, colony), generated_at: new Date().toISOString() },
+    { website: website ? recordFromRow(website) : null, item, generated_at: new Date().toISOString() },
     200,
     'public, max-age=15',
   );
@@ -2478,6 +2616,8 @@ async function handlePublicCommunity(request, env, domain) {
 
 /// Konfirmasi donasi publik — donatur memilih pos anggaran (RAB) / tugas,
 /// pengurus memverifikasi transfer lalu mencatatnya ke Odoo.
+/// Jembatan Sarang Semut: bila program terhubung ke Odoo (odoo_project_id),
+/// intent ini juga diteruskan ke /v1/public/donations agar tercatat di Odoo.
 async function handlePublicDonationIntent(request, env, domain) {
   if (request.method === 'OPTIONS') return corsPreflight();
   if (request.method !== 'POST') return corsJsonBody({ detail: 'Metode tidak didukung.' }, 405, 'no-store');
@@ -2498,16 +2638,47 @@ async function handlePublicDonationIntent(request, env, domain) {
   if (!donorName) return problem(400, 'missing_donor', 'Nama donatur wajib diisi.');
   if (!Number.isFinite(amount) || amount <= 0) return problem(400, 'invalid_amount', 'Nominal donasi harus lebih dari 0.');
 
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+
   let projectRow = null;
   try {
     projectRow = await env.DB.prepare(
-      "SELECT id FROM records WHERE collection = 'project_activity' AND deleted = 0 AND id = ? AND json_extract(data, '$.is_published') = 1",
+      "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND id = ? AND json_extract(data, '$.is_published') = 1",
     ).bind(projectId).first();
   } catch { projectRow = null; }
-  if (!projectRow) return problem(404, 'project_not_found', 'Program tidak ditemukan atau belum dipublikasikan.');
+
+  let odooProjectId = 0;
+  let projectColony = String(colony || '').toLowerCase();
+  let projectData = {};
+  if (projectRow) {
+    projectData = recordData(projectRow);
+    odooProjectId = Number(projectData.odoo_project_id || 0);
+    projectColony = String(projectData.colony_code || colony || '').toLowerCase();
+  } else {
+    // Izinkan proyek Sarang-only (sintetis `sarang-<id>`) agar donasi bisa langsung ke Odoo.
+    const sarangId = String(projectId || '').startsWith('sarang-')
+      ? Number(String(projectId).slice('sarang-'.length))
+      : Number(projectId);
+    if (Number.isInteger(sarangId) && sarangId > 0) {
+      const sarangMap = await sarangPublicProjectMap(env, colony);
+      if (sarangMap.has(sarangId)) {
+        odooProjectId = sarangId;
+        const sp = sarangMap.get(sarangId) || {};
+        projectColony = String(sp.colony || colony || '').toLowerCase();
+        projectData = { title: sp.title || '', odoo_project_id: sarangId, colony_code: projectColony };
+      } else {
+        return problem(404, 'project_not_found', 'Program tidak ditemukan atau belum dipublikasikan.');
+      }
+    } else {
+      return problem(404, 'project_not_found', 'Program tidak ditemukan atau belum dipublikasikan.');
+    }
+  }
 
   const record = {
     project_id: projectId,
+    odoo_project_id: Number.isInteger(odooProjectId) && odooProjectId > 0 ? odooProjectId : null,
+    colony_code: projectColony,
     budget_line: budgetLine,
     task,
     amount,
@@ -2526,7 +2697,45 @@ async function handlePublicDonationIntent(request, env, domain) {
   } catch (error) {
     return problem(500, 'save_failed', String(error?.message || error));
   }
-  return corsJsonBody({ ok: true, id: saved.id, status: 'pending' }, 200, 'no-store');
+
+  // Bridge ke Sarang Semut (Odoo) bila proyek sudah terhubung.
+  let sarangSync = { status: 'skipped' };
+  if (Number.isInteger(odooProjectId) && odooProjectId > 0) {
+    try {
+      const settings = await loadSettings(env);
+      const messageParts = [note, budgetLine ? `Pos RAB: ${budgetLine}` : '', task ? `Tugas: ${task}` : ''].filter(Boolean);
+      const payload = {
+        colony: projectColony || colony,
+        project_id: odooProjectId,
+        amount,
+        donor_name: donorName,
+        donor_phone: phone,
+        is_anonymous: false,
+        message: messageParts.join(' | ').slice(0, 500),
+        transfer_ref: [budgetLine, task].filter(Boolean).join(' / ').slice(0, 120),
+        external_ref: `canapena-intent-${saved.id}`,
+      };
+      const result = await sarangApiCall(env, settings, '/v1/public/donations', 'POST', payload, {
+        'Idempotency-Key': `canapena-intent-${saved.id}`,
+      });
+      sarangSync = { status: 'synced', donation: result?.donation || result || null };
+      try {
+        await writeRecord(env, { collection: 'donation_intent', id: saved.id, data: { ...record, sarang_sync: sarangSync } });
+      } catch { /* best effort */ }
+    } catch (error) {
+      const ra = error?.retryAfter ? { retry_after: String(error.retryAfter) } : {};
+      const detail = error?.payload?.detail || error?.payload?.title || error?.payload?.raw || null;
+      sarangSync = { status: 'pending_odoo', error: String(error?.message || error).slice(0, 300), detail: detail ? String(detail).slice(0, 300) : null, ...ra };
+      try {
+        await writeRecord(env, { collection: 'donation_intent', id: saved.id, data: { ...record, sarang_sync: sarangSync } });
+      } catch { /* best effort */ }
+    }
+  } else {
+    sarangSync = { status: 'no_odoo_project' };
+  }
+
+  const statusCode = sarangSync.status === 'synced' ? 201 : 200;
+  return corsJsonBody({ ok: true, id: saved.id, status: 'pending', sarang_sync: sarangSync }, statusCode, 'no-store');
 }
 
 async function handlePublicWebsiteArticles(request, env, domain) {
@@ -2695,15 +2904,34 @@ async function handlePublicDonation(request, env, domain) {
       "AND (id = ? OR json_extract(data, '$.odoo_project_id') = ?) AND json_extract(data, '$.is_published') = 1 LIMIT 1",
     ).bind(rawProjectId, rawProjectId).first();
   } catch { project = null; }
-  if (!project) {
-    return corsJsonBody({ detail: 'Proyek ini tidak sedang membuka donasi.' }, 404, 'no-store');
+
+  let projectData = {};
+  let odooProjectId = 0;
+  let projectColony = '';
+  if (project) {
+    projectData = recordData(project);
+    odooProjectId = Number(projectData.odoo_project_id || 0);
+    projectColony = String(projectData.colony_code || '').toLowerCase();
+  } else {
+    // Fallback integrasi: izinkan id sintetis Sarang (`sarang-<id>`) atau id Odoo numerik.
+    const sarangId = String(rawProjectId || '').startsWith('sarang-')
+      ? Number(String(rawProjectId).slice('sarang-'.length))
+      : Number(rawProjectId);
+    if (Number.isInteger(sarangId) && sarangId > 0) {
+      const sarangMap = await sarangPublicProjectMap(env, colony);
+      const sp = sarangMap.get(sarangId);
+      if (sp) {
+        odooProjectId = sarangId;
+        projectColony = String(sp.colony || colony || '').toLowerCase();
+        projectData = { odoo_project_id: sarangId, colony_code: projectColony };
+      }
+    }
   }
-  const projectData = recordData(project);
-  const odooProjectId = Number(projectData.odoo_project_id || 0);
+
   if (!Number.isInteger(odooProjectId) || odooProjectId <= 0) {
+    if (!project) return corsJsonBody({ detail: 'Proyek ini tidak sedang membuka donasi.' }, 404, 'no-store');
     return corsJsonBody({ detail: 'Proyek ini belum terhubung ke Odoo.' }, 409, 'no-store');
   }
-  const projectColony = String(projectData.colony_code || '').toLowerCase();
   if (projectColony && projectColony !== colony) {
     return corsJsonBody({ detail: 'Proyek bukan milik situs ini.' }, 403, 'no-store');
   }
@@ -2738,11 +2966,19 @@ async function handlePublicDonation(request, env, domain) {
     let result = {};
     try { result = await response.json(); } catch { result = {}; }
     if (!response.ok) {
-      return corsJsonBody(
-        { detail: result.detail || result.title || 'Donasi belum dapat dicatat.' },
-        response.status >= 400 ? response.status : 422,
-        'no-store',
-      );
+      const extra = {};
+      const ra = response.headers.get('retry-after');
+      if (ra) extra['retry-after'] = ra;
+      return new Response(JSON.stringify({ detail: result.detail || result.title || 'Donasi belum dapat dicatat.' }), {
+        status: response.status >= 400 ? response.status : 422,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'access-control-allow-origin': '*',
+          'access-control-expose-headers': 'retry-after',
+          ...extra,
+        },
+      });
     }
     return corsJsonBody({ ok: true, donation: result.donation || result }, 201, 'no-store');
   } catch (error) {
@@ -3475,7 +3711,7 @@ async function handleSarangDonations(request, env, url) {
       const result = await sarangApiCall(env, settings, '/v1/donations', 'POST', body);
       return jsonBody(result);
     } catch (error) {
-      return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
     }
   }
 
@@ -3490,7 +3726,7 @@ async function handleSarangDonations(request, env, url) {
   try {
     result = await sarangApiCall(env, settings, path, 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
   const items = Array.isArray(result?.items) ? result.items : (Array.isArray(result) ? result : []);
   const filtered = (session.role === 'ratu' && myColony)
@@ -3516,7 +3752,7 @@ async function handleSarangDonationItem(request, env, id, action) {
     try {
       detail = await sarangApiCall(env, settings, `/v1/donations/${encodeURIComponent(id)}`, 'GET');
     } catch (error) {
-      return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
     }
     if (String(detail?.colony || '').toUpperCase() !== myColony) {
       return problem(403, 'forbidden', 'Donasi bukan dari koloni Anda.');
@@ -3537,7 +3773,7 @@ async function handleSarangDonationItem(request, env, id, action) {
     const result = await sarangApiCall(env, settings, path, method, body);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -4379,7 +4615,7 @@ async function handleTheater(request, url, env) {
         const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', body);
         return jsonBody(result);
       } catch (error) {
-        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
       }
     }
     return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
@@ -4394,7 +4630,7 @@ async function handleTheater(request, url, env) {
         const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', { ...body, live: false });
         return jsonBody(result);
       } catch (error) {
-        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
       }
     }
     return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
@@ -5493,7 +5729,7 @@ async function handleSarangDonationSummary(request, env, url) {
   try {
     result = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
   const items = Array.isArray(result?.items) ? result.items : [];
   const filtered = (session.role === 'ratu' && myColony)
@@ -5550,7 +5786,7 @@ async function handleSarangDonationReconcile(request, env, url) {
     donationResult = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
     projectResult = await sarangApiCall(env, settings, '/v1/public/projects', 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 
   const donations = Array.isArray(donationResult?.items) ? donationResult.items : [];
