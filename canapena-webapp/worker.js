@@ -104,17 +104,17 @@ function menusForRole(role) {
 // Utilitas HTTP
 // ---------------------------------------------------------------------------
 
-function jsonBody(data, status = 200) {
+function jsonBody(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
-function problem(status, code, detail) {
+function problem(status, code, detail, extraHeaders = {}) {
   return new Response(JSON.stringify({ status, code, detail }), {
     status,
-    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/problem+json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
@@ -724,6 +724,8 @@ async function sarangApiCall(env, settings, path, method = 'GET', body = null, e
     const err = new Error(`Sarang API ${method} ${path}: HTTP ${response.status}`);
     err.status = response.status;
     err.payload = payload;
+    const ra = response.headers.get('retry-after');
+    if (ra) err.retryAfter = ra;
     throw err;
   }
   return payload;
@@ -743,7 +745,7 @@ async function handleSarangToken(request, env) {
     if (result && result.refresh_token) await setSetting(env, 'sarang.api.refresh', result.refresh_token);
     return jsonBody({ ok: true, token: result && result.token ? result.token : null });
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -766,7 +768,7 @@ async function handleSarangNotifications(request, env, url) {
     const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -787,7 +789,7 @@ async function handleSarangProxy(request, env, url) {
     const result = await sarangApiCall(env, settings, target, request.method, body, extraHeaders);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -1098,7 +1100,7 @@ async function handleAudit(request, env, url) {
     const result = await sarangApiCall(env, settings, target, 'GET', null, {});
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -2322,13 +2324,15 @@ function filterByWebsiteIds(items, allowed) {
   return items.filter((rec) => set.has(String(rec.data?.website_id || '')));
 }
 
-function corsJsonBody(data, status = 200, cache = 'public, max-age=60') {
+function corsJsonBody(data, status = 200, cache = 'public, max-age=60', extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': cache,
       'access-control-allow-origin': '*',
+      'access-control-expose-headers': 'retry-after',
+      ...extraHeaders,
     },
   });
 }
@@ -2338,8 +2342,9 @@ function corsPreflight() {
     status: 204,
     headers: {
       'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'POST, OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type, authorization, idempotency-key',
+      'access-control-expose-headers': 'retry-after',
       'access-control-max-age': '86400',
     },
   });
@@ -2478,6 +2483,8 @@ async function handlePublicCommunity(request, env, domain) {
 
 /// Konfirmasi donasi publik — donatur memilih pos anggaran (RAB) / tugas,
 /// pengurus memverifikasi transfer lalu mencatatnya ke Odoo.
+/// Jembatan Sarang Semut: bila program terhubung ke Odoo (odoo_project_id),
+/// intent ini juga diteruskan ke /v1/public/donations agar tercatat di Odoo.
 async function handlePublicDonationIntent(request, env, domain) {
   if (request.method === 'OPTIONS') return corsPreflight();
   if (request.method !== 'POST') return corsJsonBody({ detail: 'Metode tidak didukung.' }, 405, 'no-store');
@@ -2498,16 +2505,24 @@ async function handlePublicDonationIntent(request, env, domain) {
   if (!donorName) return problem(400, 'missing_donor', 'Nama donatur wajib diisi.');
   if (!Number.isFinite(amount) || amount <= 0) return problem(400, 'invalid_amount', 'Nominal donasi harus lebih dari 0.');
 
+  const host = String(domain || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const colony = colonyCodeFromDomain(host);
+
   let projectRow = null;
   try {
     projectRow = await env.DB.prepare(
-      "SELECT id FROM records WHERE collection = 'project_activity' AND deleted = 0 AND id = ? AND json_extract(data, '$.is_published') = 1",
+      "SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND id = ? AND json_extract(data, '$.is_published') = 1",
     ).bind(projectId).first();
   } catch { projectRow = null; }
   if (!projectRow) return problem(404, 'project_not_found', 'Program tidak ditemukan atau belum dipublikasikan.');
+  const projectData = recordData(projectRow);
+  const odooProjectId = Number(projectData.odoo_project_id || 0);
+  const projectColony = String(projectData.colony_code || colony || '').toLowerCase();
 
   const record = {
     project_id: projectId,
+    odoo_project_id: Number.isInteger(odooProjectId) && odooProjectId > 0 ? odooProjectId : null,
+    colony_code: projectColony,
     budget_line: budgetLine,
     task,
     amount,
@@ -2526,7 +2541,44 @@ async function handlePublicDonationIntent(request, env, domain) {
   } catch (error) {
     return problem(500, 'save_failed', String(error?.message || error));
   }
-  return corsJsonBody({ ok: true, id: saved.id, status: 'pending' }, 200, 'no-store');
+
+  // Bridge ke Sarang Semut (Odoo) bila proyek sudah terhubung.
+  let sarangSync = { status: 'skipped' };
+  if (Number.isInteger(odooProjectId) && odooProjectId > 0) {
+    try {
+      const settings = await loadSettings(env);
+      const messageParts = [note, budgetLine ? `Pos RAB: ${budgetLine}` : '', task ? `Tugas: ${task}` : ''].filter(Boolean);
+      const payload = {
+        colony: projectColony || colony,
+        project_id: odooProjectId,
+        amount,
+        donor_name: donorName,
+        donor_phone: phone,
+        is_anonymous: false,
+        message: messageParts.join(' | ').slice(0, 500),
+        transfer_ref: [budgetLine, task].filter(Boolean).join(' / ').slice(0, 120),
+        external_ref: `canapena-intent-${saved.id}`,
+      };
+      const result = await sarangApiCall(env, settings, '/v1/public/donations', 'POST', payload, {
+        'Idempotency-Key': `canapena-intent-${saved.id}`,
+      });
+      sarangSync = { status: 'synced', donation: result?.donation || result || null };
+      try {
+        await writeRecord(env, { collection: 'donation_intent', id: saved.id, data: { ...record, sarang_sync: sarangSync } });
+      } catch { /* best effort */ }
+    } catch (error) {
+      const ra = error?.retryAfter ? { retry_after: String(error.retryAfter) } : {};
+      sarangSync = { status: 'pending_odoo', error: String(error?.message || error).slice(0, 300), ...ra };
+      try {
+        await writeRecord(env, { collection: 'donation_intent', id: saved.id, data: { ...record, sarang_sync: sarangSync } });
+      } catch { /* best effort */ }
+    }
+  } else {
+    sarangSync = { status: 'no_odoo_project' };
+  }
+
+  const statusCode = sarangSync.status === 'synced' ? 201 : 200;
+  return corsJsonBody({ ok: true, id: saved.id, status: 'pending', sarang_sync: sarangSync }, statusCode, 'no-store');
 }
 
 async function handlePublicWebsiteArticles(request, env, domain) {
@@ -2738,11 +2790,19 @@ async function handlePublicDonation(request, env, domain) {
     let result = {};
     try { result = await response.json(); } catch { result = {}; }
     if (!response.ok) {
-      return corsJsonBody(
-        { detail: result.detail || result.title || 'Donasi belum dapat dicatat.' },
-        response.status >= 400 ? response.status : 422,
-        'no-store',
-      );
+      const extra = {};
+      const ra = response.headers.get('retry-after');
+      if (ra) extra['retry-after'] = ra;
+      return new Response(JSON.stringify({ detail: result.detail || result.title || 'Donasi belum dapat dicatat.' }), {
+        status: response.status >= 400 ? response.status : 422,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'access-control-allow-origin': '*',
+          'access-control-expose-headers': 'retry-after',
+          ...extra,
+        },
+      });
     }
     return corsJsonBody({ ok: true, donation: result.donation || result }, 201, 'no-store');
   } catch (error) {
@@ -3475,7 +3535,7 @@ async function handleSarangDonations(request, env, url) {
       const result = await sarangApiCall(env, settings, '/v1/donations', 'POST', body);
       return jsonBody(result);
     } catch (error) {
-      return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
     }
   }
 
@@ -3490,7 +3550,7 @@ async function handleSarangDonations(request, env, url) {
   try {
     result = await sarangApiCall(env, settings, path, 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
   const items = Array.isArray(result?.items) ? result.items : (Array.isArray(result) ? result : []);
   const filtered = (session.role === 'ratu' && myColony)
@@ -3516,7 +3576,7 @@ async function handleSarangDonationItem(request, env, id, action) {
     try {
       detail = await sarangApiCall(env, settings, `/v1/donations/${encodeURIComponent(id)}`, 'GET');
     } catch (error) {
-      return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+      return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
     }
     if (String(detail?.colony || '').toUpperCase() !== myColony) {
       return problem(403, 'forbidden', 'Donasi bukan dari koloni Anda.');
@@ -3537,7 +3597,7 @@ async function handleSarangDonationItem(request, env, id, action) {
     const result = await sarangApiCall(env, settings, path, method, body);
     return jsonBody(result);
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 }
 
@@ -4379,7 +4439,7 @@ async function handleTheater(request, url, env) {
         const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', body);
         return jsonBody(result);
       } catch (error) {
-        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
       }
     }
     return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
@@ -4394,7 +4454,7 @@ async function handleTheater(request, url, env) {
         const result = await sarangApiCall(env, settings, `/v1/theaters/${encodeURIComponent(slug)}/live`, 'POST', { ...body, live: false });
         return jsonBody(result);
       } catch (error) {
-        return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+        return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
       }
     }
     return problem(404, 'theater_server_only', 'Rute ini hanya ada di theater/server (Node) di venue.');
@@ -5493,7 +5553,7 @@ async function handleSarangDonationSummary(request, env, url) {
   try {
     result = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
   const items = Array.isArray(result?.items) ? result.items : [];
   const filtered = (session.role === 'ratu' && myColony)
@@ -5550,7 +5610,7 @@ async function handleSarangDonationReconcile(request, env, url) {
     donationResult = await sarangApiCall(env, settings, '/v1/donations?limit=200', 'GET');
     projectResult = await sarangApiCall(env, settings, '/v1/public/projects', 'GET');
   } catch (error) {
-    return problem(error.status || 502, 'sarang_api_error', String(error.message || error));
+    return problem(error.status || 502, 'sarang_api_error', String(error.message || error), error.retryAfter ? { 'retry-after': String(error.retryAfter) } : {});
   }
 
   const donations = Array.isArray(donationResult?.items) ? donationResult.items : [];
