@@ -1,7 +1,6 @@
-import { createFreebuffAuth, isSameOriginRequest } from '@freebuff/auth';
 
 /**
- * Sarang Semut Webapp — Worker Freebuff Sites.
+ * Sarang Semut Webapp - Cloudflare Worker (web + API mirror + Odoo sync).
  *
  * Tugas:
  *  1. Menyajikan build Flutter web (`build/web`) sebagai aset statis.
@@ -25,8 +24,16 @@ const MAX_PAYLOAD_BYTES = 48 * 1024;
 
 const PROXY_PATHS = ['/v1', '/api/legacy', '/web', '/scentmod', '/scent', '/alkaff', '/websocket', '/.well-known'];
 
-/** Katalog menu — sama dengan menu Beranda Namlah (label, kategori, peran). */
-const MENUS = [
+function appFlavor(env) {
+  return String(env?.APP_FLAVOR || env?.COLONY || 'sarang').toLowerCase();
+}
+
+function isCanapenaFlavor(env) {
+  return appFlavor(env) === 'canapena';
+}
+
+/** Katalog menu Sarang (lengkap). */
+const SARANG_MENUS = [
   { key: 'niaga', label: 'Niaga', subtitle: 'Katalog, toko, kasir & lainnya', category: 'Niaga', icon: 'storefront', roles: [], dedicated: 'niaga' },
   { key: 'jastip', label: 'Katalog Jastip', subtitle: 'Produk toko luar via jastip', category: 'Niaga', icon: 'shopping_bag', roles: [], dedicated: '' },
   { key: 'komunitas', label: 'Komunitas', subtitle: 'Kabar, Forum & Chat', category: 'Komunitas', icon: 'groups', roles: [], dedicated: '' },
@@ -48,7 +55,25 @@ const MENUS = [
   { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
 ];
 
-const COLLECTIONS = new Set([...MENUS.map((menu) => menu.key), 'peta', 'peta_trip', 'produk', 'web_page', 'blog_post', 'web_gallery', 'project_activity', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote', 'sarang_resource', 'sarang_membership', 'sarang_event', 'komunitas_lokasi', 'komunitas_rumah']);
+/** Katalog menu Canapena (lebih sempit, fokus komunitas/sedekah). */
+const CANAPENA_MENUS = [
+  { key: 'komunitas', label: 'Komunitas', subtitle: 'Kabar, Forum & Chat', category: 'Komunitas', icon: 'groups', roles: [], dedicated: '' },
+  { key: 'aktivitas', label: 'Aktivitas', subtitle: 'Kanban tugas & misi', category: 'Koloni', icon: 'view_kanban', roles: [], dedicated: 'aktivitas' },
+  { key: 'mobilitas', label: 'Mobilitas', subtitle: 'Peta koloni', category: 'Koloni', icon: 'route', roles: [], dedicated: 'mobilitas' },
+  { key: 'misi', label: 'Misi', subtitle: 'Penugasan berbasis role', category: 'Koloni', icon: 'flag', roles: [], dedicated: '' },
+  { key: 'akun', label: 'Akun Saya', subtitle: 'Profil & pengaturan', category: 'Akun', icon: 'person', roles: [], dedicated: 'akun' },
+];
+
+function menusForEnv(env) {
+  return isCanapenaFlavor(env) ? CANAPENA_MENUS : SARANG_MENUS;
+}
+
+const MENUS = SARANG_MENUS;
+const COLLECTIONS = new Set([
+  ...SARANG_MENUS.map((menu) => menu.key),
+  ...CANAPENA_MENUS.map((menu) => menu.key),
+  'peta', 'peta_trip', 'produk', 'web_page', 'blog_post', 'web_gallery', 'project_activity', 'pustaka_library', 'pustaka_author', 'pustaka_publisher', 'pustaka_category', 'pustaka_book', 'pustaka_copy', 'pustaka_ebook', 'pustaka_member', 'pustaka_loan', 'pustaka_reservation', 'pustaka_fine', 'theater_quote', 'sarang_resource', 'sarang_membership', 'sarang_event', 'komunitas_lokasi', 'komunitas_rumah',
+]);
 
 /**
  * Koleksi terbatas: `read` untuk kurator (ratu) yang menilai, `write` untuk
@@ -88,8 +113,8 @@ const COLLECTION_ROLES = {
   cctv: { read: ['ratu'], write: ['ratu'] },
 };
 
-function menuForCollection(collection) {
-  return MENUS.find((menu) => menu.key === collection) || null;
+function menuForCollection(collection, env) {
+  return menusForEnv(env).find((menu) => menu.key === collection) || MENUS.find((menu) => menu.key === collection) || null;
 }
 
 function canUseCollection(role, collection, mode = 'read') {
@@ -107,8 +132,8 @@ function canUseCollection(role, collection, mode = 'read') {
   return menu.roles.includes(role);
 }
 
-function menusForRole(role) {
-  return MENUS.filter((menu) => {
+function menusForRole(role, env) {
+  return menusForEnv(env).filter((menu) => {
     if (role === 'admin') return true;
     if (!menu.roles.length) return true;
     return menu.roles.includes(role);
@@ -299,19 +324,6 @@ const SCHEMA = [
      created_at INTEGER NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS theater_live_events_channel_idx ON theater_live_events (channel, seq)`,
-  `CREATE TABLE IF NOT EXISTS freebuff_users (
-     sub TEXT PRIMARY KEY,
-     email TEXT,
-     name TEXT,
-     picture TEXT,
-     colony_code TEXT,
-     semut_id TEXT,
-     odoo_login TEXT,
-     odoo_token TEXT,
-     created_at INTEGER NOT NULL,
-     updated_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS freebuff_users_colony_idx ON freebuff_users (colony_code)`,
 ];
 
 // Catatan: jangan cache Promise skema di level modul. Binding D1 `env.DB`
@@ -1877,7 +1889,7 @@ async function handleState(request, env, ctx) {
 
   return jsonBody({
     user: { login: session.login, name: session.name, role: session.role },
-    menus: menusForRole(session.role),
+    menus: menusForRole(session.role, env),
     counts,
     pending: Number(pending?.total || 0),
     settings: publicSettings(settings),
@@ -4194,16 +4206,10 @@ async function handleRequest(request, env, ctx) {
           if (token) await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token.trim()).run();
           return jsonBody({ ok: true });
         }
-        if (url.pathname === '/api/freebuff/session' && request.method === 'GET') return handleFreebuffSession(request, env);
-        if (url.pathname === '/api/freebuff/register' && request.method === 'POST') return handleFreebuffRegister(request, env);
-        if (url.pathname === '/api/freebuff/wallet') {
-          if (request.method === 'OPTIONS') return corsPreflight();
-          if (request.method === 'GET') return handleFreebuffWallet(request, env);
-        }
-        if (url.pathname === '/api/freebuff/wallet/debit') {
-          if (request.method === 'OPTIONS') return corsPreflight();
-          if (request.method === 'POST') return handleFreebuffWalletDebit(request, env);
-        }
+        if (url.pathname === '/api/auth/cloudflare/session' && request.method === 'GET') return handleCloudflareSession(request, env);
+        if (url.pathname === '/api/auth/cloudflare/session' && request.method === 'POST') return handleCloudflareSession(request, env);
+        if (url.pathname === '/api/auth/register' && request.method === 'POST') return handleSelfRegister(request, env);
+        if (url.pathname === '/api/auth/providers' && request.method === 'GET') return handleAuthProviders(request, env);
 
         if (url.pathname === '/api/state' && request.method === 'GET') return handleState(request, env, ctx);
         if (url.pathname === '/api/records') return handleRecords(request, env, url);
@@ -4353,266 +4359,519 @@ async function handleRequest(request, env, ctx) {
       }
     }
 
+    if (url.pathname === '/auth/cloudflare/login' && request.method === 'GET') {
+      try { await ensureSchema(env); } catch {}
+      return handleCloudflareLogin(request, env);
+    }
+    if (url.pathname === '/auth/google/login' && request.method === 'GET') return handleOAuthLogin(request, env, 'google');
+    if (url.pathname === '/auth/google/callback' && request.method === 'GET') return handleOAuthCallback(request, env, 'google');
+    if (url.pathname === '/auth/facebook/login' && request.method === 'GET') return handleOAuthLogin(request, env, 'facebook');
+    if (url.pathname === '/auth/facebook/callback' && request.method === 'GET') return handleOAuthCallback(request, env, 'facebook');
+    if (url.pathname === '/auth/github/login' && request.method === 'GET') return handleOAuthLogin(request, env, 'github');
+    if (url.pathname === '/auth/github/callback' && request.method === 'GET') return handleOAuthCallback(request, env, 'github');
+    if (url.pathname === '/auth/oidc/login' && request.method === 'GET') return handleOIDCLogin(request, env);
+    if (url.pathname === '/auth/oidc/callback' && request.method === 'GET') return handleOIDCCallback(request, env);
     if (isProxyPath(url.pathname)) return proxy(request, env, url);
 
     return env.ASSETS.fetch(request);
 }
 
-let __auth; let __app;
-function __setup(env) {
-  if (!env || !env.FREEBUFF_CLIENT_ID || !env.APP_ORIGIN) return null;
-  __auth ??= createFreebuffAuth({ clientId: env.FREEBUFF_CLIENT_ID, issuer: env.FREEBUFF_ISSUER, baseUrl: env.APP_ORIGIN });
-  const signedIn = __auth;
-  __app ??= signedIn.wrap(async (request, env, ctx) => handleRequest(request, env, ctx));
-  return __app;
-}
 export default {
   fetch(request, env, ctx) {
-    const app = __setup(env);
-    if (!app) return handleRequest(request, env, ctx);
-    return app(request, env, ctx);
+    return handleRequest(request, env, ctx);
   },
 };
 
 // ---------------------------------------------------------------------------
-// Freebuff auth (Sign in with Freebuff) — koloni registration
+// Cloudflare Access auth (Gmail/Google via Cloudflare) -> auto Odoo internal user
 // ---------------------------------------------------------------------------
 
-function getFreebuffAuth(env) {
-  if (!env || !env.FREEBUFF_CLIENT_ID || !env.APP_ORIGIN) return null;
-  if (!__auth) {
-    __auth = createFreebuffAuth({ clientId: env.FREEBUFF_CLIENT_ID, issuer: env.FREEBUFF_ISSUER, baseUrl: env.APP_ORIGIN });
-  }
-  return __auth;
+function cloudflareAccessIdentity(request) {
+  const email = String(
+    request.headers.get('Cf-Access-Authenticated-User-Email') ||
+    request.headers.get('cf-access-authenticated-user-email') || ''
+  ).trim().toLowerCase();
+  if (!email) return null;
+  const name = String(request.headers.get('Cf-Access-Authenticated-User-Name') || '').trim();
+  const sub = String(request.headers.get('Cf-Access-Authenticated-User-Id') || email).trim();
+  return { email, name: name || email.split('@')[0], sub };
 }
 
-async function handleFreebuffSession(request, env) {
-  const auth = getFreebuffAuth(env);
-  if (!auth) return problem(503, 'auth_not_configured', 'Freebuff auth belum dikonfigurasi.');
-  const user = await auth.getUser(request);
-  if (!user) return problem(401, 'unauthorized', 'Belum sign in.');
-  const row = await env.DB.prepare('SELECT sub, colony_code, semut_id, odoo_login FROM freebuff_users WHERE sub = ?').bind(user.sub).first();
-  return jsonBody(
-    { user, registered: !!row, colony_code: row?.colony_code || null, semut_id: row?.semut_id || null },
-  );
+function htmlResponse(body, status = 200) {
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-async function handleFreebuffWallet(request, env) {
-  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
-  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
-  let user = null;
-  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
-    user = { sub: serviceSub, name: request.headers.get('x-user-name') || '', email: request.headers.get('x-user-email') || '' };
-  } else {
-    const auth = getFreebuffAuth(env);
-    if (!auth) return corsJsonBody({ detail: 'Freebuff auth belum dikonfigurasi.' }, 503, 'no-store');
-    user = await auth.getUser(request);
-    if (!user) return corsJsonBody({ detail: 'Belum sign in.' }, 401, 'no-store');
-  }
-  const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'ewallet' AND deleted = 0 AND json_extract(data, '$.owner_sub') = ? LIMIT 1").bind(user.sub).all();
-  const row = (rows.results || [])[0];
-  const data = row ? recordData(row) : null;
-  const balance = Number(data?.amount || data?.balance || 0);
-  return corsJsonBody({ ok: true, balance, wallet: data, wallet_id: row?.id || null }, 200, 'no-store');
-}
-
-async function handleFreebuffWalletDebit(request, env) {
-  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
-  const serviceSub = String(request.headers.get('x-user-sub') || '').trim();
-  let user = null;
-  if (serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && serviceSub) {
-    user = { sub: serviceSub, name: request.headers.get('x-user-name') || '', email: request.headers.get('x-user-email') || '' };
-  } else {
-    const auth = getFreebuffAuth(env);
-    if (!auth) return corsJsonBody({ detail: 'Freebuff auth belum dikonfigurasi.' }, 503, 'no-store');
-    user = await auth.getUser(request);
-    if (!user) return corsJsonBody({ detail: 'Belum sign in.' }, 401, 'no-store');
-  }
-  let body;
-  try { body = await request.json(); } catch { body = {}; }
-  const amount = Number(body?.amount);
-  const projectId = String(body?.project_id || '').trim();
-  const donorName = String(body?.donor_name || user.name || user.email || 'Semut').trim();
-  if (!Number.isFinite(amount) || amount <= 0) return corsJsonBody({ detail: 'Nominal tidak sah.' }, 422, 'no-store');
-  if (!projectId) return corsJsonBody({ detail: 'Proyek wajib dipilih.' }, 422, 'no-store');
-
-  let project = null;
-  try {
-    project = await env.DB.prepare("SELECT * FROM records WHERE collection = 'project_activity' AND deleted = 0 AND (id = ? OR json_extract(data, '$.odoo_project_id') = ?) AND json_extract(data, '$.is_published') = 1 LIMIT 1").bind(projectId, projectId).first();
-  } catch { project = null; }
-  if (!project) return corsJsonBody({ detail: 'Proyek tidak ditemukan.' }, 404, 'no-store');
-  const pdata = recordData(project);
-  const odooProjectId = Number(pdata.odoo_project_id || 0);
-  if (!Number.isInteger(odooProjectId) || odooProjectId <= 0) return corsJsonBody({ detail: 'Proyek belum terhubung ke Odoo.' }, 409, 'no-store');
-
-  const rows = await env.DB.prepare("SELECT * FROM records WHERE collection = 'ewallet' AND deleted = 0 AND json_extract(data, '$.owner_sub') = ? LIMIT 1").bind(user.sub).all();
-  const row = (rows.results || [])[0];
-  if (!row) return corsJsonBody({ detail: 'Saldo tidak ditemukan.' }, 404, 'no-store');
-  const data = recordData(row);
-  const balance = Number(data?.amount || data?.balance || 0);
-  if (balance < amount) return corsJsonBody({ detail: 'Saldo tidak cukup.' }, 409, 'no-store');
-
-  const newBalance = balance - amount;
-  const updated = { ...data, amount: newBalance, balance: newBalance, updated_at: new Date().toISOString() };
-  await writeRecord(env, { id: row.id, collection: 'ewallet', data: updated });
-
-  const settings = await loadSettings(env);
-  const origin = normalizeOrigin(settings['odoo.url']);
-  if (!origin) return corsJsonBody({ detail: 'Odoo belum terhubung.' }, 503, 'no-store');
-  const colony = String(pdata.colony_code || '').toLowerCase();
-  const payload = {
-    colony,
-    project_id: odooProjectId,
-    amount,
-    donor_name: donorName,
-    donor_email: String(user.email || ''),
-    donor_phone: '',
-    is_anonymous: false,
-    message: 'Donasi dari saldo e-wallet',
-    transfer_ref: `wallet-${user.sub}-${Date.now()}`,
-    proof: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-    proof_name: 'wallet-proof.png',
-    proof_type: '',
-    external_ref: `wallet-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  };
-  try {
-    const response = await fetchWithTimeout(`${origin}/v1/public/donations`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', 'Idempotency-Key': `wallet-${Date.now()}-${Math.random().toString(36).slice(2)}` }, body: JSON.stringify(payload) }, 30000);
-    let result = {};
-    try { result = await response.json(); } catch { result = {}; }
-    if (!response.ok) {
-      // rollback balance
-      await writeRecord(env, { id: row.id, collection: 'ewallet', data: { ...data, amount: balance, balance } });
-      return corsJsonBody({ detail: result.detail || result.title || 'Donasi gagal.' }, response.status >= 400 ? response.status : 422, 'no-store');
-    }
-    return corsJsonBody({ ok: true, donation: result.donation || result, balance: newBalance }, 201, 'no-store');
-  } catch (error) {
-    await writeRecord(env, { id: row.id, collection: 'ewallet', data: { ...data, amount: balance, balance } });
-    return corsJsonBody({ detail: `Odoo tidak dapat dihubungi: ${error.message}` }, 502, 'no-store');
-  }
-}
-
-async function handleFreebuffRegister(request, env) {
-  let body;
-  try { body = await request.json(); } catch { body = {}; }
-  const serviceToken = String(request.headers.get('x-canapena-service-token') || '').trim();
-  const isService = !!(serviceToken && env.CANAPENA_SERVICE_TOKEN && serviceToken === env.CANAPENA_SERVICE_TOKEN && body?.sub);
-  let user = null;
-  if (isService) {
-    user = { sub: String(body.sub).trim(), name: String(body.name || '').trim(), email: String(body.email || '').trim(), picture: '' };
-  } else {
-    const auth = getFreebuffAuth(env);
-    if (!auth) return problem(503, 'auth_not_configured', 'Freebuff auth belum dikonfigurasi.');
-    user = await auth.getUser(request);
-    if (!user) return problem(401, 'unauthorized', 'Belum sign in.');
-    if (!isSameOriginRequest(request, env.APP_ORIGIN)) return new Response(null, { status: 403 });
-  }
-  const colonyCode = String(body?.colony_code || (isService ? 'CANAPENA' : '')).trim().toUpperCase();
-  if (!colonyCode) return problem(422, 'validation_failed', 'colony_code wajib.');
-
-  const existing = await env.DB.prepare('SELECT * FROM freebuff_users WHERE sub = ?').bind(user.sub).first();
-  if (existing && existing.odoo_token) {
-    return jsonBody({ registered: true, colony_code: existing.colony_code, semut_id: existing.semut_id, token: existing.odoo_token });
-  }
-
-  const settings = await loadSettings(env);
+async function ensureOdooInternalUserForEmail(env, settings, identity) {
   const loginRes = await odooLogin(env, settings);
-  if (!loginRes.ok) return problem(503, 'odoo_unavailable', loginRes.message);
+  if (!loginRes.ok) throw new Error(loginRes.message || 'Odoo tidak dapat dihubungi.');
 
-  // validasi koloni (kode koloni disimpan lowercase di Odoo)
-  let depts;
-  try {
-    depts = await odooCall(env, settings, 'hr.department', 'search_read', [[['sarang_code', '=', colonyCode.toLowerCase()]], ['id', 'name']], { limit: 1 });
-  } catch (e) {
-    return problem(500, 'odoo_error', String(e));
-  }
-  if (!Array.isArray(depts) || !depts.length) return problem(404, 'colony_not_found', 'Koloni tidak ditemukan.');
-  const deptId = depts[0].id;
+  const email = identity.email;
+  const name = identity.name || email.split('@')[0];
+  const loginName = email;
+  const password = randomToken();
 
-  // cari group member (Odoo 20: group_ids + privilege_id)
-  let groupId = null;
+  let internalGroupId = null;
   try {
-    const groups = await odooCall(env, settings, 'res.groups', 'search', [[['name', '=', 'Semut (member)'], ['privilege_id.name', '=', 'Sarang Semut']]], { limit: 1 });
-    if (Array.isArray(groups) && groups.length) groupId = groups[0];
+    const groups = await odooCall(env, settings, 'res.groups', 'search', [[['name', '=', 'Internal User']]], { limit: 1 });
+    if (Array.isArray(groups) && groups.length) internalGroupId = groups[0];
   } catch { /* ignore */ }
+  if (!internalGroupId) {
+    try {
+      const groups = await odooCall(env, settings, 'res.groups', 'search', [[['full_name', 'ilike', 'Internal User']]], { limit: 1 });
+      if (Array.isArray(groups) && groups.length) internalGroupId = groups[0];
+    } catch { /* ignore */ }
+  }
 
-  const odooLoginName = user.email || `fb_${String(user.sub).slice(0, 12)}@sarang.local`;
-  const odooPassword = randomToken();
-  const sarangCode = `fb${String(user.sub).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}`.toLowerCase();
-
-  // Cari user Odoo yang sudah ada agar registrasi ulang tidak membuat duplikat.
   let userId = null;
+  let isNew = false;
+  let existingUser = null;
   try {
-    const existingUsers = await odooCall(env, settings, 'res.users', 'search_read', [[['login', '=', odooLoginName]], ['id']], { limit: 1 });
-    if (Array.isArray(existingUsers) && existingUsers.length) {
-      userId = existingUsers[0].id;
-      // Reset password agar token perangkat baru dapat diterbitkan.
-      await odooCall(env, settings, 'res.users', 'write', [[userId], { password: odooPassword }]);
+    const existing = await odooCall(env, settings, 'res.users', 'search_read', [[['login', '=', loginName]], ['id', 'name', 'login', 'share']], { limit: 1 });
+    if (Array.isArray(existing) && existing.length) {
+      existingUser = existing[0];
+      userId = existingUser.id;
+      // jangan reset password user yang sudah ada; cukup pastikan internal
+      const patch = {};
+      if (existingUser.share) patch.share = false;
+      if (internalGroupId) patch.group_ids = [[4, internalGroupId]];
+      if (Object.keys(patch).length) {
+        await odooCall(env, settings, 'res.users', 'write', [[userId], patch]);
+      }
     } else {
-      const userData = { name: user.name || user.email || 'Semut Baru', login: odooLoginName, password: odooPassword };
-      if (groupId) userData.group_ids = [[6, 0, [groupId]]];
+      const userData = { name, login: loginName, email, password, share: false };
+      if (internalGroupId) userData.group_ids = [[6, 0, [internalGroupId]]];
       userId = await odooCall(env, settings, 'res.users', 'create', [userData]);
+      isNew = true;
     }
   } catch (e) {
-    return problem(500, 'user_create_failed', String(e));
+    throw new Error(`Gagal membuat/menemukan user Odoo: ${e}`);
   }
 
-  let empId = null;
-  try {
-    const existingEmployees = await odooCall(env, settings, 'hr.employee', 'search_read', [[['user_id', '=', userId]], ['id']], { limit: 1 });
-    if (Array.isArray(existingEmployees) && existingEmployees.length) {
-      empId = existingEmployees[0].id;
-    } else {
-      empId = await odooCall(env, settings, 'hr.employee', 'create', [{
-        name: user.name || 'Semut Baru',
-        department_id: deptId,
-        user_id: userId,
-        sarang_code: sarangCode,
-        sarang_role_code: 'member',
-      }]);
-    }
-  } catch (e) {
-    return problem(500, 'employee_create_failed', String(e));
-  }
-  // Buat membership pending agar Ratu koloni dapat memvalidasi/naikkan peran.
-  try {
-    const existingMemberships = await odooCall(env, settings, 'sarang.membership', 'search_read', [[['employee_id', '=', empId], ['department_id', '=', deptId]], ['id']], { limit: 1 });
-    if (!Array.isArray(existingMemberships) || !existingMemberships.length) {
-      await odooCall(env, settings, 'sarang.membership', 'create', [{
-        employee_id: empId,
-        department_id: deptId,
-        kind: 'member',
-        status: 'pending',
-        role_code: 'member',
-        approval_mode: 'steward',
-        fee_mode: 'free',
-      }]);
-    }
-  } catch (e) {
-    // tidak fatal: pengguna tetap terdaftar dengan akses dasar
-  }
-
-  // issue device token via Odoo /v1/auth/token
-  const origin = normalizeOrigin(settings['odoo.url'] || settings['sarang.api.url']);
+  const origin = normalizeOrigin(settings['odoo.url'] || settings['sarang.api.url'] || DEFAULT_ODOO_URL);
   let tokenJson = null;
-  try {
-    const resp = await fetchWithTimeout(`${origin}/v1/auth/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'Idempotency-Key': `freebuff-${Date.now()}-${Math.random().toString(36).slice(2)}` },
-      body: JSON.stringify({ identifier: odooLoginName, password: odooPassword, device_name: 'freebuff-web' }),
-    });
-    const text = await resp.text();
-    try { tokenJson = JSON.parse(text); } catch { tokenJson = null; }
-    if (!resp.ok) return problem(502, 'token_failed', (tokenJson && (tokenJson.detail || tokenJson.title)) || text || 'Gagal menerbitkan token.');
-  } catch (e) {
-    return problem(502, 'token_failed', String(e));
+  if (isNew) {
+    try {
+      const resp = await fetchWithTimeout(`${origin}/v1/auth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'Idempotency-Key': `cf-${Date.now()}-${Math.random().toString(36).slice(2)}` },
+        body: JSON.stringify({ identifier: loginName, password, device_name: 'cloudflare-web' }),
+      }, 30000);
+      const text = await resp.text();
+      try { tokenJson = JSON.parse(text); } catch { tokenJson = null; }
+      if (!resp.ok) tokenJson = null; // non-fatal: sesi web lokal sudah dibuat
+    } catch { /* non-fatal */ }
   }
 
-  const semutId = `worker:${sarangCode}@${colonyCode.toLowerCase()}`;
+  const token = randomToken();
+  const role = 'anggota';
+  const session = {
+    token,
+    role,
+    user: { id: userId, login: loginName, name, email, odoo_uid: userId },
+    created_at: Date.now(),
+    expires_at: Date.now() + SESSION_TTL_MS,
+  };
   await env.DB.prepare(
-    'INSERT OR REPLACE INTO freebuff_users (sub,email,name,picture,colony_code,semut_id,odoo_login,odoo_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-  ).bind(user.sub, user.email || null, user.name || null, user.picture || null, colonyCode, semutId, odooLoginName, tokenJson.token, Date.now(), Date.now()).run();
+    'INSERT INTO sessions (token, role, payload, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+  ).bind(token, role, JSON.stringify(session), session.created_at, session.expires_at).run();
 
-  return jsonBody({ registered: true, colony_code: colonyCode, semut_id: semutId, token: tokenJson.token });
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS cloudflare_users (
+        email TEXT PRIMARY KEY,
+        sub TEXT,
+        name TEXT,
+        odoo_user_id INTEGER,
+        odoo_login TEXT,
+        created_at INTEGER,
+        updated_at INTEGER
+      )`
+    ).run();
+    await env.DB.prepare(
+      'INSERT OR REPLACE INTO cloudflare_users (email,sub,name,odoo_user_id,odoo_login,created_at,updated_at) VALUES (?,?,?,?,?,?,?)'
+    ).bind(email, identity.sub || email, name, userId, loginName, Date.now(), Date.now()).run();
+  } catch { /* non-fatal */ }
+
+  return { token, role, user: session.user, odoo_token: tokenJson?.token || null, is_new: isNew };
+}
+
+async function handleCloudflareSession(request, env) {
+  const identity = cloudflareAccessIdentity(request);
+  if (!identity) {
+    return problem(401, 'cloudflare_auth_required', 'Login Cloudflare Access tidak terdeteksi. Buka lewat Cloudflare Access (Gmail) yang sudah dikonfigurasi.');
+  }
+  try {
+    await ensureSchema(env);
+    const settings = await loadSettings(env);
+    const result = await ensureOdooInternalUserForEmail(env, settings, identity);
+    return jsonBody({ ok: true, provider: 'cloudflare-access', identity: { email: identity.email, name: identity.name }, ...result });
+  } catch (e) {
+    return problem(502, 'provision_failed', String(e.message || e));
+  }
+}
+
+async function handleCloudflareLogin(request, env) {
+  const identity = cloudflareAccessIdentity(request);
+  const url = new URL(request.url);
+  const next = url.searchParams.get('next') || '/';
+  if (!identity) {
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Masuk dengan Gmail</title>
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f6f8fb;color:#122033;padding:24px">
+  <div style="max-width:560px;margin:40px auto;background:#fff;border:1px solid #d9e3ef;border-radius:16px;padding:24px">
+    <h2 style="margin:0 0 8px">Masuk dengan Gmail (Cloudflare Access)</h2>
+    <p style="color:#5c6f82;line-height:1.6">Akun Gmail Anda belum terverifikasi oleh Cloudflare Access pada domain ini.</p>
+    <p style="color:#5c6f82;line-height:1.6">Untuk mengaktifkan: pasang <b>Cloudflare Access (Zero Trust)</b> pada aplikasi ini dengan penyedia identitas Google/Gmail, lalu buka lagi halaman ini. Setelah login Gmail, akun internal Odoo dibuat otomatis.</p>
+    <p><a href="${next.replace(/"/g,'')}" style="color:#0b5ed7">Kembali</a></p>
+  </div>
+</body>`, 401);
+  }
+  try {
+    await ensureSchema(env);
+    const settings = await loadSettings(env);
+    const result = await ensureOdooInternalUserForEmail(env, settings, identity);
+    const safeNext = (next.startsWith('/') ? next : '/');
+    const payload = JSON.stringify({ token: result.token, role: result.role, user: result.user, odoo_token: result.odoo_token });
+    const b64 = btoa(unescape(encodeURIComponent(payload)));
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><title>Masuk...</title>
+<script>
+try {
+  var p = JSON.parse(decodeURIComponent(escape(atob('${b64}'))));
+  localStorage.setItem('sarang.session', JSON.stringify(p));
+  localStorage.setItem('sarang.odoo_token', p.odoo_token || '');
+  localStorage.setItem('sarang.user', JSON.stringify(p.user || {}));
+} catch(e) {}
+location.replace('/?cf_token=' + encodeURIComponent(p.token || '') + '#/');
+</script>
+<body style="font-family:system-ui,sans-serif;padding:24px;color:#5c6f82">Masuk sebagai ${identity.email}...</body>`);
+  } catch (e) {
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><title>Gagal masuk</title>
+<body style="font-family:system-ui,sans-serif;padding:24px"><h3>Gagal masuk</h3><pre style="white-space:pre-wrap">${String(e.message||e).replace(/</g,'&lt;')}</pre><p><a href="/">Kembali</a></p></body>`, 502);
+  }
+}
+
+
+function jsonHeaders(extra = {}) {
+  return { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra };
+}
+
+function oauthConfig(env, provider, requestUrl) {
+  const origin = new URL(requestUrl).origin;
+  if (provider === 'google') {
+    const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
+    const clientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
+    if (!clientId || !clientSecret) return null;
+    return {
+      clientId, clientSecret,
+      authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+      tokenUrl: 'https://oauth2.googleapis.com/token',
+      userUrl: 'https://openidconnect.googleapis.com/v1/userinfo',
+      scope: 'openid email profile',
+      redirectUri: `${origin}/auth/google/callback`,
+    };
+  }
+  if (provider === 'facebook') {
+    const clientId = String(env.FACEBOOK_APP_ID || '').trim();
+    const clientSecret = String(env.FACEBOOK_APP_SECRET || '').trim();
+    if (!clientId || !clientSecret) return null;
+    return {
+      clientId, clientSecret,
+      authUrl: 'https://www.facebook.com/v20.0/dialog/oauth',
+      tokenUrl: 'https://graph.facebook.com/v20.0/oauth/access_token',
+      userUrl: 'https://graph.facebook.com/me?fields=id,name,email,picture',
+      scope: 'email,public_profile',
+      redirectUri: `${origin}/auth/facebook/callback`,
+    };
+  }
+  if (provider === 'github') {
+    const clientId = String(env.GITHUB_CLIENT_ID || '').trim();
+    const clientSecret = String(env.GITHUB_CLIENT_SECRET || '').trim();
+    if (!clientId || !clientSecret) return null;
+    return {
+      clientId, clientSecret,
+      authUrl: 'https://github.com/login/oauth/authorize',
+      tokenUrl: 'https://github.com/login/oauth/access_token',
+      userUrl: 'https://api.github.com/user',
+      emailsUrl: 'https://api.github.com/user/emails',
+      scope: 'read:user user:email',
+      redirectUri: `${origin}/auth/github/callback`,
+    };
+  }
+  return null;
+}
+
+async function signState(env, data) {
+  const secret = String(env.AUTH_STATE_SECRET || env.CANAPENA_SERVICE_TOKEN || 'sarang-auth-state');
+  const payload = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
+  const hex = Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2,'0')).join('');
+  return `${payload}.${hex}`;
+}
+async function verifyState(env, token) {
+  try {
+    const secret = String(env.AUTH_STATE_SECRET || env.CANAPENA_SERVICE_TOKEN || 'sarang-auth-state');
+    const [payload, hex] = String(token || '').split('.');
+    if (!payload || !hex) return null;
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    const sig = new Uint8Array(hex.match(/.{2}/g).map(h=>parseInt(h,16)));
+    const ok = await crypto.subtle.verify('HMAC', key, sig, new TextEncoder().encode(payload));
+    if (!ok) return null;
+    const data = JSON.parse(decodeURIComponent(escape(atob(payload))));
+    if (!data || (Date.now() - Number(data.ts||0)) > 10*60*1000) return null;
+    return data;
+  } catch { return null; }
+}
+
+async function handleAuthProviders(request, env) {
+  const url = request.url;
+  const providers = {
+    google: !!oauthConfig(env, 'google', url),
+    facebook: !!oauthConfig(env, 'facebook', url),
+    github: !!oauthConfig(env, 'github', url),
+    oidc: !!(String(env.OIDC_ISSUER || '').trim() && String(env.OIDC_CLIENT_ID || '').trim() && String(env.OIDC_CLIENT_SECRET || '').trim()),
+    oidc_name: String(env.OIDC_PROVIDER_NAME || 'AuthAction / SSO').trim(),
+    cloudflare_access: true,
+    email_password: true,
+  };
+  return jsonBody({ providers });
+}
+
+async function handleSelfRegister(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return problem(400, 'invalid_json', 'Isi permintaan bukan JSON.'); }
+  const name = String(body?.name || '').trim();
+  const email = String(body?.email || '').trim().toLowerCase();
+  const password = String(body?.password || '');
+  if (!name || name.length < 2) return problem(400, 'validation_failed', 'Nama wajib diisi.');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return problem(400, 'validation_failed', 'Email tidak valid.');
+  if (!password || password.length < 6) return problem(400, 'validation_failed', 'Kata sandi minimal 6 karakter.');
+
+  try {
+    await ensureSchema(env);
+    const settings = await loadSettings(env);
+    const identity = { email, name, sub: email };
+    // provision Odoo internal user (reuses same function; sets random Odoo password for token, but we also want email/password login)
+    const loginRes = await odooLogin(env, settings);
+    if (!loginRes.ok) return problem(503, 'odoo_unavailable', loginRes.message || 'Odoo tidak dapat dihubungi.');
+
+    const loginName = email;
+    // use the password chosen by user as Odoo password so they can also login via Odoo
+    const odooPassword = password;
+
+    let internalGroupId = null;
+    try {
+      const groups = await odooCall(env, settings, 'res.groups', 'search', [[['name', '=', 'Internal User']]], { limit: 1 });
+      if (Array.isArray(groups) && groups.length) internalGroupId = groups[0];
+    } catch {}
+    if (!internalGroupId) {
+      try {
+        const groups = await odooCall(env, settings, 'res.groups', 'search', [[['full_name', 'ilike', 'Internal User']]], { limit: 1 });
+        if (Array.isArray(groups) && groups.length) internalGroupId = groups[0];
+      } catch {}
+    }
+
+    let userId = null;
+    try {
+      const existing = await odooCall(env, settings, 'res.users', 'search_read', [[['login', '=', loginName]], ['id', 'name', 'login', 'share']], { limit: 1 });
+      if (Array.isArray(existing) && existing.length) {
+        // Existing Odoo user: do not overwrite password; ask them to login instead.
+        return problem(409, 'already_registered', 'Email ini sudah terdaftar. Silakan masuk.');
+      } else {
+        const userData = { name, login: loginName, email, password: odooPassword, share: false };
+        if (internalGroupId) userData.group_ids = [[6, 0, [internalGroupId]]];
+        userId = await odooCall(env, settings, 'res.users', 'create', [userData]);
+      }
+    } catch (e) {
+      return problem(500, 'user_create_failed', String(e));
+    }
+
+    // issue local session
+    const token = randomToken();
+    const role = 'anggota';
+    const session = {
+      token, role,
+      user: { id: userId, login: loginName, name, email, odoo_uid: userId },
+      created_at: Date.now(), expires_at: Date.now() + SESSION_TTL_MS,
+    };
+    await env.DB.prepare('INSERT INTO sessions (token, role, payload, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(token, role, JSON.stringify(session), session.created_at, session.expires_at).run();
+
+    // best-effort Odoo token (non-fatal)
+    let odooToken = null;
+    try {
+      const origin = normalizeOrigin(settings['odoo.url'] || settings['sarang.api.url'] || DEFAULT_ODOO_URL);
+      const resp = await fetchWithTimeout(`${origin}/v1/auth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'Idempotency-Key': `reg-${Date.now()}-${Math.random().toString(36).slice(2)}` },
+        body: JSON.stringify({ identifier: loginName, password: odooPassword, device_name: 'web-register' }),
+      }, 20000);
+      const tj = await resp.json().catch(()=>null);
+      if (resp.ok && tj && tj.token) odooToken = tj.token;
+    } catch {}
+
+    try {
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS cloudflare_users (
+        email TEXT PRIMARY KEY, sub TEXT, name TEXT, odoo_user_id INTEGER, odoo_login TEXT, created_at INTEGER, updated_at INTEGER
+      )`).run();
+      await env.DB.prepare('INSERT OR REPLACE INTO cloudflare_users (email,sub,name,odoo_user_id,odoo_login,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+        .bind(email, email, name, userId, loginName, Date.now(), Date.now()).run();
+    } catch {}
+
+    return jsonBody({ ok: true, token, role, user: session.user, odoo_token: odooToken, provider: 'email' });
+  } catch (e) {
+    return problem(500, 'register_failed', String(e.message || e));
+  }
+}
+
+async function handleOAuthLogin(request, env, provider) {
+  const cfg = oauthConfig(env, provider, request.url);
+  if (!cfg) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>${provider} belum dikonfigurasi</h3><p>Admin perlu mengisi secret OAuth ${provider} di Cloudflare Worker.</p><p><a href="/">Kembali</a></p></body>`, 503);
+  const url = new URL(request.url);
+  const next = url.searchParams.get('next') || '/';
+  const state = await signState(env, { provider, next, ts: Date.now(), nonce: randomToken() });
+  const auth = new URL(cfg.authUrl);
+  auth.searchParams.set('client_id', cfg.clientId);
+  auth.searchParams.set('redirect_uri', cfg.redirectUri);
+  auth.searchParams.set('response_type', 'code');
+  auth.searchParams.set('scope', cfg.scope);
+  auth.searchParams.set('state', state);
+  if (provider === 'google') { auth.searchParams.set('access_type', 'online'); auth.searchParams.set('prompt', 'select_account'); }
+  return Response.redirect(auth.toString(), 302);
+}
+
+async function handleOAuthCallback(request, env, provider) {
+  const cfg = oauthConfig(env, provider, request.url);
+  if (!cfg) return htmlResponse('<body>Provider tidak dikonfigurasi</body>', 503);
+  const url = new URL(request.url);
+  const err = url.searchParams.get('error');
+  if (err) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>Login dibatalkan</h3><p>${String(err).replace(/</g,'&lt;')}</p><p><a href="/">Kembali</a></p></body>`, 400);
+  const code = url.searchParams.get('code');
+  const state = await verifyState(env, url.searchParams.get('state'));
+  if (!code || !state || state.provider !== provider) return htmlResponse('<body style="font-family:system-ui;padding:24px">State OAuth tidak valid / kedaluwarsa. <a href="/">Kembali</a></body>', 400);
+
+  try {
+    const tokenRes = await fetch(cfg.tokenUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'accept': 'application/json' },
+      body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: cfg.redirectUri, grant_type: 'authorization_code' }),
+    });
+    const tokenJson = await tokenRes.json().catch(() => ({}));
+    const accessToken = tokenJson.access_token;
+    if (!accessToken) throw new Error(tokenJson.error_description || tokenJson.error || 'Token OAuth gagal.');
+
+    let email = '', name = '', sub = '';
+    if (provider === 'google') {
+      const ui = await (await fetch(cfg.userUrl, { headers: { authorization: `Bearer ${accessToken}` } })).json();
+      email = String(ui.email || '').toLowerCase(); name = String(ui.name || ui.email || ''); sub = String(ui.sub || email);
+      if (!ui.email_verified) throw new Error('Email Google belum terverifikasi.');
+    } else if (provider === 'facebook') {
+      const ui = await (await fetch(cfg.userUrl + '&access_token=' + encodeURIComponent(accessToken))).json();
+      email = String(ui.email || '').toLowerCase(); name = String(ui.name || ui.email || ''); sub = String(ui.id || email);
+      if (!email) throw new Error('Facebook tidak memberikan email. Izinkan akses email.');
+    } else if (provider === 'github') {
+      const ui = await (await fetch(cfg.userUrl, { headers: { authorization: `Bearer ${accessToken}`, 'user-agent': 'sarang-webapp', accept: 'application/json' } })).json();
+      name = String(ui.name || ui.login || '');
+      sub = String(ui.id || '');
+      email = String(ui.email || '').toLowerCase();
+      if (!email) {
+        const emails = await (await fetch(cfg.emailsUrl, { headers: { authorization: `Bearer ${accessToken}`, 'user-agent': 'sarang-webapp', accept: 'application/json' } })).json().catch(()=>[]);
+        const primary = Array.isArray(emails) ? (emails.find(e=>e.primary && e.verified) || emails.find(e=>e.verified) || emails[0]) : null;
+        email = String(primary?.email || '').toLowerCase();
+      }
+      if (!email) throw new Error('GitHub tidak memberikan email terverifikasi.');
+    }
+
+    if (!email) throw new Error('Email tidak tersedia dari provider.');
+    await ensureSchema(env);
+    const settings = await loadSettings(env);
+    const result = await ensureOdooInternalUserForEmail(env, settings, { email, name: name || email.split('@')[0], sub: sub || email });
+    const dest = '/?cf_token=' + encodeURIComponent(result.token) + '#/';
+    const payload = JSON.stringify({ token: result.token, role: result.role, user: result.user, odoo_token: result.odoo_token });
+    const b64 = btoa(unescape(encodeURIComponent(payload)));
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><title>Masuk...</title>
+<script>
+try{var p=JSON.parse(decodeURIComponent(escape(atob('${b64}'))));localStorage.setItem('sarang.session',JSON.stringify(p));localStorage.setItem('sarang.odoo_token',p.odoo_token||'');localStorage.setItem('sarang.user',JSON.stringify(p.user||{}));}catch(e){}
+location.replace('/?cf_token='+encodeURIComponent((p&&p.token)||'')+'#/');
+</script><body style="font-family:system-ui,sans-serif;padding:24px;color:#5c6f82">Masuk sebagai ${email}...</body>`);
+  } catch (e) {
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>Gagal masuk</h3><pre style="white-space:pre-wrap">${String(e.message||e).replace(/</g,'&lt;')}</pre><p><a href="/">Kembali</a></p></body>`, 502);
+  }
+}
+
+
+async function oidcConfig(env, requestUrl) {
+  const issuer = String(env.OIDC_ISSUER || '').trim().replace(/\/$/, '');
+  const clientId = String(env.OIDC_CLIENT_ID || '').trim();
+  const clientSecret = String(env.OIDC_CLIENT_SECRET || '').trim();
+  if (!issuer || !clientId || !clientSecret) return null;
+  const origin = new URL(requestUrl).origin;
+  const discUrl = issuer + '/.well-known/openid-configuration';
+  const disc = await (await fetch(discUrl, { headers: { accept: 'application/json' } })).json();
+  return {
+    issuer, clientId, clientSecret,
+    authUrl: disc.authorization_endpoint,
+    tokenUrl: disc.token_endpoint,
+    userUrl: disc.userinfo_endpoint,
+    scope: String(env.OIDC_SCOPE || 'openid email profile').trim(),
+    redirectUri: origin + '/auth/oidc/callback',
+    name: String(env.OIDC_PROVIDER_NAME || 'AuthAction').trim(),
+  };
+}
+
+async function handleOIDCLogin(request, env) {
+  let cfg;
+  try { cfg = await oidcConfig(env, request.url); } catch (e) { return htmlResponse(`<body style="font-family:system-ui;padding:24px"><h3>OIDC tidak dikonfigurasi</h3><pre>${String(e.message||e).replace(/</g,'&lt;')}</pre><p><a href="/">Kembali</a></p></body>`, 503); }
+  if (!cfg) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>OIDC/AuthAction belum dikonfigurasi</h3><p>Set secret: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET (opsional OIDC_PROVIDER_NAME).</p><p><a href="/">Kembali</a></p></body>`, 503);
+  const url = new URL(request.url);
+  const next = url.searchParams.get('next') || '/';
+  const state = await signState(env, { provider: 'oidc', next, ts: Date.now(), nonce: randomToken() });
+  const auth = new URL(cfg.authUrl);
+  auth.searchParams.set('client_id', cfg.clientId);
+  auth.searchParams.set('redirect_uri', cfg.redirectUri);
+  auth.searchParams.set('response_type', 'code');
+  auth.searchParams.set('scope', cfg.scope);
+  auth.searchParams.set('state', state);
+  return Response.redirect(auth.toString(), 302);
+}
+
+async function handleOIDCCallback(request, env) {
+  let cfg;
+  try { cfg = await oidcConfig(env, request.url); } catch (e) { return htmlResponse(`<body style="font-family:system-ui;padding:24px"><h3>OIDC error</h3><pre>${String(e.message||e).replace(/</g,'&lt;')}</pre></body>`, 502); }
+  if (!cfg) return htmlResponse('<body>OIDC tidak dikonfigurasi</body>', 503);
+  const url = new URL(request.url);
+  const err = url.searchParams.get('error');
+  if (err) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>Login dibatalkan</h3><p>${String(err).replace(/</g,'&lt;')}</p><p><a href="/">Kembali</a></p></body>`, 400);
+  const code = url.searchParams.get('code');
+  const state = await verifyState(env, url.searchParams.get('state'));
+  if (!code || !state || state.provider !== 'oidc') return htmlResponse('<body style="font-family:system-ui;padding:24px">State OAuth tidak valid / kedaluwarsa. <a href="/">Kembali</a></body>', 400);
+  try {
+    const tokenRes = await fetch(cfg.tokenUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'accept': 'application/json' },
+      body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: cfg.redirectUri, grant_type: 'authorization_code' }),
+    });
+    const tokenJson = await tokenRes.json().catch(() => ({}));
+    const accessToken = tokenJson.access_token;
+    if (!accessToken) throw new Error(tokenJson.error_description || tokenJson.error || 'Token OIDC gagal.');
+    const ui = await (await fetch(cfg.userUrl, { headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' } })).json();
+    const email = String(ui.email || '').toLowerCase();
+    const name = String(ui.name || ui.preferred_username || ui.nickname || email.split('@')[0] || 'User');
+    const sub = String(ui.sub || email);
+    if (!email) throw new Error('Email tidak tersedia dari provider OIDC. Pastikan scope email aktif.');
+    await ensureSchema(env);
+    const settings = await loadSettings(env);
+    const result = await ensureOdooInternalUserForEmail(env, settings, { email, name, sub });
+    const payload = JSON.stringify({ token: result.token, role: result.role, user: result.user, odoo_token: result.odoo_token });
+    const b64 = btoa(unescape(encodeURIComponent(payload)));
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><title>Masuk...</title>
+<script>
+try{var p=JSON.parse(decodeURIComponent(escape(atob('${b64}'))));localStorage.setItem('sarang.session',JSON.stringify(p));localStorage.setItem('sarang.odoo_token',p.odoo_token||'');localStorage.setItem('sarang.user',JSON.stringify(p.user||{}));}catch(e){}
+location.replace('/?cf_token='+encodeURIComponent((p&&p.token)||'')+'#/');
+</script><body style="font-family:system-ui,sans-serif;padding:24px;color:#5c6f82">Masuk sebagai ${email}...</body>`);
+  } catch (e) {
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>Gagal masuk</h3><pre style="white-space:pre-wrap">${String(e.message||e).replace(/</g,'&lt;')}</pre><p><a href="/">Kembali</a></p></body>`, 502);
+  }
 }
 
 export {
