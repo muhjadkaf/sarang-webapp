@@ -4369,6 +4369,8 @@ async function handleRequest(request, env, ctx) {
     if (url.pathname === '/auth/facebook/callback' && request.method === 'GET') return handleOAuthCallback(request, env, 'facebook');
     if (url.pathname === '/auth/github/login' && request.method === 'GET') return handleOAuthLogin(request, env, 'github');
     if (url.pathname === '/auth/github/callback' && request.method === 'GET') return handleOAuthCallback(request, env, 'github');
+    if (url.pathname === '/auth/oidc/login' && request.method === 'GET') return handleOIDCLogin(request, env);
+    if (url.pathname === '/auth/oidc/callback' && request.method === 'GET') return handleOIDCCallback(request, env);
     if (isProxyPath(url.pathname)) return proxy(request, env, url);
 
     return env.ASSETS.fetch(request);
@@ -4627,6 +4629,8 @@ async function handleAuthProviders(request, env) {
     google: !!oauthConfig(env, 'google', url),
     facebook: !!oauthConfig(env, 'facebook', url),
     github: !!oauthConfig(env, 'github', url),
+    oidc: !!(String(env.OIDC_ISSUER || '').trim() && String(env.OIDC_CLIENT_ID || '').trim() && String(env.OIDC_CLIENT_SECRET || '').trim()),
+    oidc_name: String(env.OIDC_PROVIDER_NAME || 'AuthAction / SSO').trim(),
     cloudflare_access: true,
     email_password: true,
   };
@@ -4783,6 +4787,81 @@ async function handleOAuthCallback(request, env, provider) {
     const settings = await loadSettings(env);
     const result = await ensureOdooInternalUserForEmail(env, settings, { email, name: name || email.split('@')[0], sub: sub || email });
     const dest = '/?cf_token=' + encodeURIComponent(result.token) + '#/';
+    const payload = JSON.stringify({ token: result.token, role: result.role, user: result.user, odoo_token: result.odoo_token });
+    const b64 = btoa(unescape(encodeURIComponent(payload)));
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><title>Masuk...</title>
+<script>
+try{var p=JSON.parse(decodeURIComponent(escape(atob('${b64}'))));localStorage.setItem('sarang.session',JSON.stringify(p));localStorage.setItem('sarang.odoo_token',p.odoo_token||'');localStorage.setItem('sarang.user',JSON.stringify(p.user||{}));}catch(e){}
+location.replace('/?cf_token='+encodeURIComponent((p&&p.token)||'')+'#/');
+</script><body style="font-family:system-ui,sans-serif;padding:24px;color:#5c6f82">Masuk sebagai ${email}...</body>`);
+  } catch (e) {
+    return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>Gagal masuk</h3><pre style="white-space:pre-wrap">${String(e.message||e).replace(/</g,'&lt;')}</pre><p><a href="/">Kembali</a></p></body>`, 502);
+  }
+}
+
+
+async function oidcConfig(env, requestUrl) {
+  const issuer = String(env.OIDC_ISSUER || '').trim().replace(/\/$/, '');
+  const clientId = String(env.OIDC_CLIENT_ID || '').trim();
+  const clientSecret = String(env.OIDC_CLIENT_SECRET || '').trim();
+  if (!issuer || !clientId || !clientSecret) return null;
+  const origin = new URL(requestUrl).origin;
+  const discUrl = issuer + '/.well-known/openid-configuration';
+  const disc = await (await fetch(discUrl, { headers: { accept: 'application/json' } })).json();
+  return {
+    issuer, clientId, clientSecret,
+    authUrl: disc.authorization_endpoint,
+    tokenUrl: disc.token_endpoint,
+    userUrl: disc.userinfo_endpoint,
+    scope: String(env.OIDC_SCOPE || 'openid email profile').trim(),
+    redirectUri: origin + '/auth/oidc/callback',
+    name: String(env.OIDC_PROVIDER_NAME || 'AuthAction').trim(),
+  };
+}
+
+async function handleOIDCLogin(request, env) {
+  let cfg;
+  try { cfg = await oidcConfig(env, request.url); } catch (e) { return htmlResponse(`<body style="font-family:system-ui;padding:24px"><h3>OIDC tidak dikonfigurasi</h3><pre>${String(e.message||e).replace(/</g,'&lt;')}</pre><p><a href="/">Kembali</a></p></body>`, 503); }
+  if (!cfg) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>OIDC/AuthAction belum dikonfigurasi</h3><p>Set secret: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET (opsional OIDC_PROVIDER_NAME).</p><p><a href="/">Kembali</a></p></body>`, 503);
+  const url = new URL(request.url);
+  const next = url.searchParams.get('next') || '/';
+  const state = await signState(env, { provider: 'oidc', next, ts: Date.now(), nonce: randomToken() });
+  const auth = new URL(cfg.authUrl);
+  auth.searchParams.set('client_id', cfg.clientId);
+  auth.searchParams.set('redirect_uri', cfg.redirectUri);
+  auth.searchParams.set('response_type', 'code');
+  auth.searchParams.set('scope', cfg.scope);
+  auth.searchParams.set('state', state);
+  return Response.redirect(auth.toString(), 302);
+}
+
+async function handleOIDCCallback(request, env) {
+  let cfg;
+  try { cfg = await oidcConfig(env, request.url); } catch (e) { return htmlResponse(`<body style="font-family:system-ui;padding:24px"><h3>OIDC error</h3><pre>${String(e.message||e).replace(/</g,'&lt;')}</pre></body>`, 502); }
+  if (!cfg) return htmlResponse('<body>OIDC tidak dikonfigurasi</body>', 503);
+  const url = new URL(request.url);
+  const err = url.searchParams.get('error');
+  if (err) return htmlResponse(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;padding:24px"><h3>Login dibatalkan</h3><p>${String(err).replace(/</g,'&lt;')}</p><p><a href="/">Kembali</a></p></body>`, 400);
+  const code = url.searchParams.get('code');
+  const state = await verifyState(env, url.searchParams.get('state'));
+  if (!code || !state || state.provider !== 'oidc') return htmlResponse('<body style="font-family:system-ui;padding:24px">State OAuth tidak valid / kedaluwarsa. <a href="/">Kembali</a></body>', 400);
+  try {
+    const tokenRes = await fetch(cfg.tokenUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'accept': 'application/json' },
+      body: new URLSearchParams({ code, client_id: cfg.clientId, client_secret: cfg.clientSecret, redirect_uri: cfg.redirectUri, grant_type: 'authorization_code' }),
+    });
+    const tokenJson = await tokenRes.json().catch(() => ({}));
+    const accessToken = tokenJson.access_token;
+    if (!accessToken) throw new Error(tokenJson.error_description || tokenJson.error || 'Token OIDC gagal.');
+    const ui = await (await fetch(cfg.userUrl, { headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' } })).json();
+    const email = String(ui.email || '').toLowerCase();
+    const name = String(ui.name || ui.preferred_username || ui.nickname || email.split('@')[0] || 'User');
+    const sub = String(ui.sub || email);
+    if (!email) throw new Error('Email tidak tersedia dari provider OIDC. Pastikan scope email aktif.');
+    await ensureSchema(env);
+    const settings = await loadSettings(env);
+    const result = await ensureOdooInternalUserForEmail(env, settings, { email, name, sub });
     const payload = JSON.stringify({ token: result.token, role: result.role, user: result.user, odoo_token: result.odoo_token });
     const b64 = btoa(unescape(encodeURIComponent(payload)));
     return htmlResponse(`<!doctype html><meta charset="utf-8"><title>Masuk...</title>

@@ -231,6 +231,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       OutlinedButton.icon(onPressed: _busy ? null : () => _oauth('google'), icon: const Icon(Icons.g_mobiledata), label: const Text('Google / Gmail')),
                       OutlinedButton.icon(onPressed: _busy ? null : () => _oauth('facebook'), icon: const Icon(Icons.facebook), label: const Text('Facebook')),
                       OutlinedButton.icon(onPressed: _busy ? null : () => _oauth('github'), icon: const Icon(Icons.code), label: const Text('GitHub')),
+                      OutlinedButton.icon(onPressed: _busy ? null : () { html.window.location.assign('/auth/oidc/login?next=/'); }, icon: const Icon(Icons.verified_user_outlined), label: const Text('AuthAction (Gmail/FB/dll)')),
                       OutlinedButton.icon(onPressed: _busy ? null : () { html.window.location.assign('/auth/cloudflare/login?next=/'); }, icon: const Icon(Icons.cloud_outlined), label: const Text('Cloudflare Access')),
                     ]),
                     const SizedBox(height: 10),
