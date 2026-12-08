@@ -2151,8 +2151,9 @@ async function publicCommunityItems(env, limit = 60) {
     return {
       id: row.id,
       title: String(data.name || "").trim(),
-      body: String(data.description || data.detail || "").trim(),
+      body: String(data.description || data.detail || data.message || "").trim(),
       author: String(data.author || data.user || "").trim(),
+      role: String(data.role || data.author_role || "").trim(),
       status: String(data.status || "").trim(),
       updated: data.updated || new Date(row.updated_at || Date.now()).toISOString(),
       updated_at: row.updated_at || null
